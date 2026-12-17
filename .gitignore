@@ -11,3 +11,4 @@ archive/
 prototype.html
 *.png
 tests/
+/MANIFEST.sha256
