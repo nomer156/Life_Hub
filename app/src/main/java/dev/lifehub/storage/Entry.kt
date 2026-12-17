@@ -7,6 +7,7 @@ import androidx.room.Insert
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Update
+import androidx.room.Upsert
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 
@@ -23,8 +24,21 @@ data class Entry(
     val snoozeAt: Long? = null,
 )
 
+/** A draft is never a task and never triggers effects or notifications. */
+@Entity(tableName = "capture_drafts")
+data class CaptureDraft(@PrimaryKey val id: Int = 1, val body: String = "", val mode: String = "TASK")
+
 @Dao
 interface EntryDao {
+    @Query("SELECT * FROM capture_drafts WHERE id = 1")
+    suspend fun draft(): CaptureDraft?
+
+    @Upsert
+    suspend fun rememberDraft(value: CaptureDraft)
+
+    @Query("DELETE FROM capture_drafts WHERE id = 1")
+    suspend fun clearDraft()
+
     @Query("SELECT * FROM entries ORDER BY createdAt DESC, id ASC")
     fun observeAll(): Flow<List<Entry>>
 

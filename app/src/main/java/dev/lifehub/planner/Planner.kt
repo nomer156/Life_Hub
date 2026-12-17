@@ -29,8 +29,8 @@ private val monthTitle = DateTimeFormatter.ofPattern("LLLL yyyy", ru)
 internal val dayTitle = DateTimeFormatter.ofPattern("d MMMM yyyy", ru)
 private val dayLabel = DateTimeFormatter.ofPattern("EEEE, d MMMM", ru)
 internal val clockLabel = DateTimeFormatter.ofPattern("HH:mm")
-private val pine = Color(0xff123b36)
-private val mint = Color(0xffd5f4df)
+private val pine @Composable get() = MaterialTheme.colorScheme.primary
+private val mint @Composable get() = MaterialTheme.colorScheme.primaryContainer
 
 @Composable
 fun Planner(
@@ -134,7 +134,7 @@ private fun CalendarGrid(
                         else {
                             val active = day == date
                             val count = groups[day].orEmpty().size
-                            val color = if (active) Color.White else pine
+                            val color = if (active) MaterialTheme.colorScheme.onPrimary else pine
                             Box(Modifier.weight(1f).heightIn(min = 46.dp)
                                 .clickable { select(day) }
                                 .semantics {

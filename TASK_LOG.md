@@ -26,3 +26,6 @@
 - Этапы 1B–2C в разработке. Агентами и координатором реализованы автономные Tesseract rus+eng, текст PDF для API 35, SQLCipher FTS5 с продолжением обработки, календарь, редактор, уведомления, 5 областей, версии и связи документов, блокировка и переносимая копия. Схема 4. Проверены исходные стили prototype.html как референс без изменений.
 - gradle --offline assembleDebug testDebugUnitTest assembleDebugAndroidTest PASS, 19 JVM. adb install -r и am instrument на AOSP 35 в авиарежиме PASS 17, включая перенос, OCR, кириллицу на второй странице PDF, базовые проверки отказа/повтора и миграции. UI после обновления показывает прежние записи. Исправлены ошибки типов SearchIndex и Details. Архив исходников попал под старое правило archive/ в .gitignore, правило уточнено до /archive/.
 - Промежуточная сборка. Предстоят тесты восстановления при остановке процесса, UX, проверка объёма и версий Android, финальная beta и тест телефона.
+
+## 17.12.2026 23:30 · Календарь и быстрый ввод
+Перенос: AOSP API 26, 35 и 36 для alpha02, по 17/17 instrumented. Добавлены темы, групповые покупки, черновик в SQLCipher, действия с отменой и проверкой версии записи. gradle --offline assembleDebug testDebugUnitTest assembleDebugAndroidTest lintDebug PASS, 19 JVM, adb am instrument 17/17 API 35. Lint 0 ошибок, 28 предупреждений.

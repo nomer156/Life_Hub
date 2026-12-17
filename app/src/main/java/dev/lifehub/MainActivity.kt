@@ -4,6 +4,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import dev.lifehub.planner.*
 import dev.lifehub.areas.Areas
 import android.Manifest
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.ui.graphics.luminance
+import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import dev.lifehub.areas.*
+import dev.lifehub.storage.*
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
@@ -32,9 +39,9 @@ import java.time.*
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-private val pine = Color(0xff123b36)
-private val mint = Color(0xffd5f4df)
-private val paper = Color(0xfff5f6f0)
+private val pine @Composable get() = MaterialTheme.colorScheme.primary
+
+
 private val ru = Locale.forLanguageTag("ru")
 private val stamp = DateTimeFormatter.ofPattern("d MMM · HH:mm", ru)
 private fun Long.label() = Instant.ofEpochMilli(this).atZone(ZoneId.systemDefault()).format(stamp)
@@ -42,12 +49,21 @@ private fun Long.label() = Instant.ofEpochMilli(this).atZone(ZoneId.systemDefaul
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         setContent {
-            MaterialTheme(colorScheme = lightColorScheme(primary = pine, secondaryContainer = mint,
-                surface = Color.White, background = paper, onBackground = pine)) {
-                Surface(Modifier.fillMaxSize(), color = paper) {
-                    Box(Modifier.safeDrawingPadding().imePadding()) { PrivacyGate { Home() } }
+            HubTheme {
+                val light = MaterialTheme.colorScheme.background.luminance() > 0.5
+                SideEffect {
+                    WindowCompat.getInsetsController(window, window.decorView).apply {
+                        isAppearanceLightStatusBars = light
+                        isAppearanceLightNavigationBars = light
+                    }
+                }
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    Box(Modifier.safeDrawingPadding().imePadding(), contentAlignment = Alignment.TopCenter) {
+                        PrivacyGate { Home() }
+                    }
                 }
             }
         }
@@ -56,21 +72,37 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun Home(model: HubModel = viewModel()) {
+    val feedback by model.feedback.collectAsStateWithLifecycle()
+    val snack = remember { SnackbarHostState() }
+    LaunchedEffect(feedback) {
+        val current = feedback ?: return@LaunchedEffect
+        val answer = snack.showSnackbar(current.text, if (current.undo != null) "Отменить" else null,
+            duration = SnackbarDuration.Short)
+        if (answer == SnackbarResult.ActionPerformed) current.undo?.invoke()
+        model.feedback.compareAndSet(current, null)
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { model.persistDraft() }
+    Box(Modifier.widthIn(max = 760.dp).fillMaxHeight()) {
+        Routes(model)
+        SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(bottom = 74.dp))
+    }
+}
+
+@Composable
+private fun Routes(model: HubModel) {
     val data by model.rows.collectAsStateWithLifecycle()
     val broken by model.error.collectAsStateWithLifecycle()
     val busy by model.busy.collectAsStateWithLifecycle()
-    val message by model.notice.collectAsStateWithLifecycle()
     val draft by model.draft.collectAsStateWithLifecycle()
     var archive by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
-    var kind by remember { mutableStateOf(CaptureKind.TASK) }
     var selected by remember { mutableStateOf<Entry?>(null) }
     var destination by rememberSaveable { mutableStateOf("home") }
     var assetId by rememberSaveable { mutableStateOf<String?>(null) }
     var createDay by remember { mutableStateOf<LocalDate?>(null) }
     var history by remember { mutableStateOf(false) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        if (it) model.reschedule() else model.notice.value = "Записи сохранены. Уведомления отключены."
+        if (it) model.reschedule() else model.say("Записи сохранены. Уведомления отключены.")
     }
     fun enable() {
         if (Build.VERSION.SDK_INT >= 33) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -90,7 +122,7 @@ private fun Home(model: HubModel = viewModel()) {
             kotlinx.coroutines.delay(160)
             try { files = store.search(query.trim()) }
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
-            catch (_: Exception) { model.notice.value = "Архив недоступен для поиска" }
+            catch (_: Exception) { model.say("Архив недоступен для поиска") }
         }
     }
     val matches = if (searching) files else emptyList()
@@ -114,15 +146,13 @@ private fun Home(model: HubModel = viewModel()) {
         asset.title.contains(query.trim(), true) || facts.any { it.assetId == asset.id && it.title.contains(query.trim(), true) }
     }
     fun back() { destination = "home"; assetId = null }
-    fun toggle(row: Entry) = model.save(row.copy(completed = !row.completed, snoozeAt = null))
-    fun submit(entry: Entry, fresh: Boolean) {
-        model.save(entry, new = fresh)
-        if (entry.kind in setOf("REMINDER", "EVENT_ALERT") && Build.VERSION.SDK_INT >= 33 &&
-            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) enable()
-    }
+    fun toggle(row: Entry) = model.change(row, row.copy(completed = !row.completed, snoozeAt = null))
     if (selected != null || createDay != null) {
-        EntryEditor(selected, createDay, { submit(it, selected == null); selected = null; createDay = null },
-            { model.save(it, remove = true); selected = null }, { selected = null; createDay = null })
+        fun close() { selected = null; createDay = null }
+        EntryEditor(selected, createDay, { entry ->
+            model.change(selected, entry, done = ::close)
+            if (entry.kind in setOf("REMINDER", "EVENT_ALERT") && Build.VERSION.SDK_INT >= 33) enable()
+        }, { model.change(it, null, done = ::close) }, ::close)
     }
     BackHandler(destination != "home") { back() }
     when (destination) {
@@ -130,7 +160,7 @@ private fun Home(model: HubModel = viewModel()) {
             val linked = details.filter { id in it.links.split(",") }
             val versions by produceState(emptyList<dev.lifehub.storage.ArchiveVersion>(), linked) {
                 if (linked.isNotEmpty()) try { value = store.list().filter { row -> linked.any { it.versionId == row.id } } }
-                catch (_: Exception) { model.notice.value = "Не удалось открыть архив" }
+                catch (_: Exception) { model.say("Не удалось открыть архив") }
             }
             versions.forEach { file ->
                 TextButton({ documentId = file.id; archive = true }) { Text("${file.title} · версия ${file.version}") }
@@ -142,10 +172,6 @@ private fun Home(model: HubModel = viewModel()) {
     val visible = remember(list, query, history) {
         list.filter { if (query.isBlank()) it.completed == history else it.title.contains(query.trim(), true) }
             .sortedBy { it.dueAt ?: Long.MAX_VALUE }
-    }
-    val snacks = remember { SnackbarHostState() }
-    LaunchedEffect(message) {
-        message?.let { snacks.showSnackbar(it); model.notice.value = null }
     }
     BackHandler(query.isNotEmpty() || history) { query = ""; history = false }
     Box(Modifier.fillMaxSize()) {
@@ -173,8 +199,9 @@ private fun Home(model: HubModel = viewModel()) {
                     } })
             }
             if (query.isBlank() && !history) item {
-                Capture(kind, { kind = it }, draft, { model.draft.value = it }, busy) { entry ->
-                    submit(entry, true)
+                Capture(draft, busy, model::changeDraft) { entries, source ->
+                    model.capture(entries, source)
+                    if (entries.any { it.kind == "REMINDER" } && Build.VERSION.SDK_INT >= 33) enable()
                 }
             }
             item {
@@ -207,7 +234,7 @@ private fun Home(model: HubModel = viewModel()) {
             if (visible.isEmpty() && matches.isEmpty() && foundAssets.isEmpty()) item {
                 Text(when { query.isNotBlank() -> "Совпадений нет"
                     history -> "Здесь появятся завершённые дела"
-                    else -> "Пока дел нет. Добавьте первое в строке выше." }, color = Color.DarkGray)
+                    else -> "Пока дел нет. Добавьте первое в строке выше." }, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             for (shopping in listOf(false, true)) {
                 val group = visible.filter { (it.kind == "SHOPPING") == shopping }
@@ -215,7 +242,7 @@ private fun Home(model: HubModel = viewModel()) {
                     Text("Покупки · ${group.size}", fontSize = 19.sp, fontWeight = FontWeight.Bold)
                 }
                 items(group, key = { it.id }) { row ->
-                    Surface(shape = RoundedCornerShape(18.dp), color = Color.White) {
+                    Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface) {
                         Row(Modifier.fillMaxWidth().clickable { selected = row }.padding(vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(row.completed, { toggle(row) }, enabled = !busy)
@@ -233,7 +260,7 @@ private fun Home(model: HubModel = viewModel()) {
                 TextButton({ enable() }) { Text("Проверить и восстановить сигналы") }
             }
         }
-        NavigationBar(containerColor = Color.White, windowInsets = WindowInsets(0)) {
+        NavigationBar(containerColor = MaterialTheme.colorScheme.surface, windowInsets = WindowInsets(0)) {
             listOf(Triple("home", "Сегодня", R.drawable.ic_today), Triple("calendar", "Календарь", R.drawable.ic_calendar),
                 Triple("areas", "Области", R.drawable.ic_home), Triple("settings", "Настройки", R.drawable.ic_settings))
                 .forEach { (route, label, icon) ->
@@ -241,60 +268,6 @@ private fun Home(model: HubModel = viewModel()) {
                         icon = { Icon(painterResource(icon), null) }, label = { Text(label, maxLines = 1, fontSize = 11.sp) })
                 }
         }
-        }
-        SnackbarHost(snacks, Modifier.align(Alignment.BottomCenter).padding(bottom = 86.dp))
-    }
-}
-
-@Composable
-private fun Capture(kind: CaptureKind, choose: (CaptureKind) -> Unit, draft: String,
-                    change: (String) -> Unit, busy: Boolean, save: (Entry) -> Unit) {
-    // Refresh relative times and reject an expired absolute time while the form is open.
-    val preview by key(draft, kind) { produceState(QuickCapture.parse(draft, kind)) {
-        do {
-            value = QuickCapture.parse(draft, kind)
-            if (value.dueAt == null) break
-            kotlinx.coroutines.delay(1000)
-        } while (true)
-    } }
-    Surface(shape = RoundedCornerShape(26.dp), color = pine, contentColor = Color.White) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Что нужно сделать?", fontWeight = FontWeight.SemiBold, fontSize = 21.sp)
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(CaptureKind.TASK to "Дело", CaptureKind.SHOPPING to "Покупки",
-                    CaptureKind.REMINDER to "Напомнить").forEach { (type, label) ->
-                    Surface(onClick = { choose(type) }, shape = RoundedCornerShape(16.dp),
-                        color = if (kind == type) mint else Color(0xff28514a),
-                        contentColor = if (kind == type) pine else Color.White) {
-                        Text(label, Modifier.padding(horizontal = 12.dp, vertical = 12.dp), fontSize = 14.sp)
-                    }
-                }
-            }
-            Surface(shape = RoundedCornerShape(17.dp), color = Color.White) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextField(draft, { change(it.take(300)) }, Modifier.weight(1f), maxLines = 3,
-                        enabled = !busy, placeholder = { Text(when (kind) {
-                            CaptureKind.SHOPPING -> "Добавить товар"
-                            CaptureKind.REMINDER -> "Завтра в 19:00 забрать заказ"
-                            else -> "Например, полить цветы"
-                        }) },
-                        colors = TextFieldDefaults.colors(focusedContainerColor = Color.White,
-                            unfocusedContainerColor = Color.White, focusedIndicatorColor = Color.Transparent,
-                            unfocusedIndicatorColor = Color.Transparent))
-                    IconButton(onClick = {
-                        save(Entry(title = preview.title, kind = kind.name,
-                            day = preview.date?.toString(), dueAt = preview.dueAt?.toInstant()?.toEpochMilli()))
-                    }, enabled = preview.error == null && !busy) {
-                        Icon(painterResource(R.drawable.ic_add), "Добавить")
-                    }
-                }
-            }
-            if (draft.isNotBlank()) {
-                val hint = preview.error ?: preview.dueAt?.let {
-                    it.format(stamp) + if (kind == CaptureKind.REMINDER) " · сигнал приблизительно" else " · без сигнала"
-                }
-                hint?.let { Text(it, color = mint, fontSize = 14.sp) }
-            }
         }
     }
 }

@@ -3,23 +3,32 @@ package dev.lifehub
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.room.withTransaction
 import dev.lifehub.alerts.Alerts
-import dev.lifehub.storage.Entry
-import dev.lifehub.storage.LifeDatabase
+import dev.lifehub.domain.CaptureKind
+import dev.lifehub.storage.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+data class Feedback(val text: String, val undo: (() -> Unit)? = null)
 
 class HubModel(private val app: Application) : AndroidViewModel(app) {
     @Volatile var db: LifeDatabase? = null
         private set
     val rows = MutableStateFlow<List<Entry>?>(null)
     val error = MutableStateFlow(false)
-    val notice = MutableStateFlow<String?>(null)
+    val feedback = MutableStateFlow<Feedback?>(null)
     val busy = MutableStateFlow(false)
-    val draft = MutableStateFlow("")
+    val draft = MutableStateFlow(CaptureDraft())
     private var observer: Job? = null
+    private var draftJob: Job? = null
+    private val writes = Mutex()
 
     init { open() }
+
+    fun say(message: String) { feedback.value = Feedback(message) }
 
     fun open() {
         if (observer?.isActive == true) return
@@ -28,6 +37,9 @@ class HubModel(private val app: Application) : AndroidViewModel(app) {
             try {
                 val database = LifeDatabase.open(app)
                 db = database
+                draft.value = database.entries().draft() ?: CaptureDraft()
+                // Recover a committed reminder even if the previous process died before scheduling it.
+                registerUpcoming(database, false)
                 database.entries().observeAll().collect { rows.value = it }
             } catch (e: CancellationException) {
                 throw e
@@ -39,37 +51,111 @@ class HubModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun save(item: Entry, new: Boolean = false, remove: Boolean = false) {
-        val dao = db?.entries() ?: return
-        if (!busy.compareAndSet(false, true)) return
-        viewModelScope.launch {
+    fun changeDraft(body: String, kind: CaptureKind) {
+        draft.value = CaptureDraft(body = body.take(600), mode = kind.name)
+        persistDraft(220)
+    }
+
+    fun persistDraft(wait: Long = 0) {
+        val database = db ?: return
+        if (rows.value == null) return
+        draftJob?.cancel()
+        draftJob = viewModelScope.launch {
+            delay(wait)
             try {
-                when {
-                    remove -> check(dao.delete(item) == 1)
-                    new -> dao.insert(item)
-                    else -> check(dao.update(item) == 1)
+                writes.withLock {
+                    val current = draft.value
+                    if (current.body.isEmpty()) database.entries().clearDraft()
+                    else database.entries().rememberDraft(current)
                 }
-                if (new) draft.value = ""
-                if (!new) Alerts.cancel(app, item)
-                if (item.kind in setOf("REMINDER", "EVENT_ALERT")) {
-                    if (!remove && !item.completed) notice.value = if (Alerts.schedule(app, item))
-                        "Напоминание сохранено. Время сигнала приблизительное."
-                    else "Сохранено без сигнала. Проверьте время и доступ к уведомлениям."
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                notice.value = "Не удалось завершить операцию. Проверьте список."
-            } finally { busy.value = false }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { say("Не удалось сохранить черновик") }
         }
     }
 
-    fun reschedule() {
-        val reminders = rows.value.orEmpty().filter {
-            it.kind in setOf("REMINDER", "EVENT_ALERT") && !it.completed && (it.snoozeAt ?: it.dueAt ?: 0L) > System.currentTimeMillis()
+    private fun effect(entry: Entry, cancel: Boolean = false): String? {
+        return try {
+            if (cancel || entry.completed || entry.kind !in setOf("REMINDER", "EVENT_ALERT")) {
+                Alerts.cancel(app, entry)
+                null
+            } else if (Alerts.schedule(app, entry)) "Время сигнала приблизительное"
+            else "Сохранено без сигнала. Проверьте время и разрешение."
+        } catch (_: Exception) { "Запись сохранена. Проверьте сигналы в настройках." }
+    }
+
+    private fun commit(action: suspend (LifeDatabase) -> Unit) {
+        val database = db ?: return
+        if (!busy.compareAndSet(false, true)) return
+        viewModelScope.launch {
+            try { writes.withLock { action(database) } }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { say("Не удалось сохранить. Проверьте, не изменилась ли запись.") }
+            finally { busy.value = false }
         }
-        val count = reminders.count { Alerts.schedule(app, it) }
-        notice.value = "Запланировано сигналов — $count из ${reminders.size}"
+    }
+
+    fun capture(items: List<Entry>, source: CaptureDraft) {
+        if (items.isEmpty() || draft.value != source || source.body.isBlank()) return
+        commit { database ->
+            val dao = database.entries()
+            database.withTransaction {
+                items.forEach { dao.insert(it) }
+                dao.clearDraft()
+            }
+            if (source == draft.value) draft.value = source.copy(body = "")
+            val result = items.firstOrNull { it.kind == "REMINDER" }?.let { effect(it) }
+            feedback.value = Feedback(result ?: if (items.size == 1) "Добавлено" else "Добавлено · ${items.size}") {
+                commit { db ->
+                    db.withTransaction {
+                        items.forEach { check(dao.find(it.id) == it && dao.delete(it) == 1) }
+                    }
+                    items.forEach { effect(it, true) }
+                    if (draft.value.body.isBlank()) changeDraft(source.body, CaptureKind.valueOf(source.mode))
+                    say("Добавление отменено")
+                }
+            }
+        }
+    }
+
+    fun change(before: Entry?, after: Entry?, undoable: Boolean = true, done: () -> Unit = {}) {
+        val row = after ?: before ?: return
+        commit { database ->
+            val dao = database.entries()
+            database.withTransaction {
+                check(dao.find(row.id) == before)
+                when {
+                    after == null -> check(dao.delete(row) == 1)
+                    before == null -> dao.insert(row)
+                    else -> check(dao.update(row) == 1)
+                }
+            }
+            val result = effect(row, after == null)
+            done()
+            if (undoable) {
+                val label = when {
+                    after == null -> "Запись удалена"
+                    after.completed -> "Готово"
+                    else -> result ?: "Сохранено"
+                }
+                feedback.value = Feedback(label) { change(after, before, false) }
+            } else say(result ?: "Изменение отменено")
+        }
+    }
+
+    private suspend fun registerUpcoming(database: LifeDatabase, report: Boolean) {
+        val items = database.entries().upcomingReminders(System.currentTimeMillis())
+        val count = items.count { runCatching { Alerts.schedule(app, it) }.getOrDefault(false) }
+        if (report) say("Запланировано сигналов — $count из ${items.size}")
+        else if (items.size > count) say("Часть сигналов не установлена. Проверьте доступ к уведомлениям.")
+    }
+
+    fun reschedule() {
+        val database = db ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            try { writes.withLock { registerUpcoming(database, true) } }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { say("Не удалось проверить сигналы") }
+        }
     }
 
     override fun onCleared() { db?.close() }

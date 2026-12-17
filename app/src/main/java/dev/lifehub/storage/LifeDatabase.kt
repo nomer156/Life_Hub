@@ -10,7 +10,7 @@ import androidx.sqlite.db.SupportSQLiteOpenHelper
 import net.zetetic.database.sqlcipher.SQLiteDatabase
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 
-@Database(entities = [Entry::class, dev.lifehub.areas.Asset::class, dev.lifehub.areas.AreaFact::class, DocumentDetails::class], version = 4, exportSchema = true)
+@Database(entities = [Entry::class, dev.lifehub.areas.Asset::class, dev.lifehub.areas.AreaFact::class, DocumentDetails::class, CaptureDraft::class], version = 5, exportSchema = true)
 abstract class LifeDatabase : RoomDatabase(), java.io.Closeable {
     override fun close() = super.close()
     abstract fun entries(): EntryDao
@@ -20,6 +20,12 @@ abstract class LifeDatabase : RoomDatabase(), java.io.Closeable {
     abstract fun documents(): DocumentDao
 
     companion object {
+        private val migration4To5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""CREATE TABLE IF NOT EXISTS capture_drafts (
+                    id INTEGER NOT NULL PRIMARY KEY, body TEXT NOT NULL, mode TEXT NOT NULL)""")
+            }
+        }
         private val migration3To4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("""CREATE TABLE IF NOT EXISTS document_details (
@@ -54,7 +60,7 @@ abstract class LifeDatabase : RoomDatabase(), java.io.Closeable {
             try {
                 val database = Room.databaseBuilder(app, LifeDatabase::class.java, vault.database.path)
                     .openHelperFactory(CipherFactory(password))
-                    .addMigrations(migration1To2, migration2To3, migration3To4)
+                    .addMigrations(migration1To2, migration2To3, migration3To4, migration4To5)
                     .enableMultiInstanceInvalidation()
                     .build()
                 try {

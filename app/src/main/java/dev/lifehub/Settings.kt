@@ -70,6 +70,13 @@ fun Settings(db: LifeDatabase, back: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         TextButton(back) { Text("‹  Сегодня") }
         Text("Настройки", style = MaterialTheme.typography.headlineLarge)
+        val theme = appearance.current
+        Text("Оформление", style = MaterialTheme.typography.titleMedium)
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("system" to "Система", "light" to "Светлое", "dark" to "Тёмное").forEach { (id, label) ->
+                FilterChip(theme.value == id, { theme.value = id }, { Text(label) })
+            }
+        }
         Card(Modifier.fillMaxWidth()) {
             Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
