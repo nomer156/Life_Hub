@@ -1,0 +1,13 @@
+.tools/
+.gradle/
+.kotlin/
+.idea/
+build/
+local.properties
+*.jks
+*.keystore
+*.apk
+archive/
+prototype.html
+*.png
+tests/
