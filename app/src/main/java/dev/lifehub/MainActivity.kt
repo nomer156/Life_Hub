@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.lifehub.archive.Archive
+import dev.lifehub.archive.period
 import dev.lifehub.domain.*
 import dev.lifehub.storage.Entry
 import java.time.*
@@ -109,18 +110,25 @@ private fun Routes(model: HubModel) {
         else model.reschedule()
     }
     var documentId by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
-    if (archive && model.db != null && !broken) { Archive(model.db ?: return, documentId) { archive = false; documentId = null }; return }
+    if (archive && model.db != null && !broken) { Archive(model.db ?: return, documentId, if (documentId == null) "" else query) { archive = false; documentId = null }; return }
     val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
     var files by remember { mutableStateOf<List<dev.lifehub.storage.ArchiveVersion>>(emptyList()) }
     val store = remember { dev.lifehub.storage.ArchiveStore(context) }
     val revision by store.indexRevision.collectAsStateWithLifecycle()
-    LaunchedEffect(store) { store.resumeIndexing() }
+    var library by remember { mutableStateOf<List<ArchiveVersion>>(emptyList()) }
+    LaunchedEffect(store, destination == "settings") {
+        if (destination != "settings") try {
+            library = store.list()
+            store.resumeIndexing()
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Exception) { model.say("Не удалось прочитать архив") }
+    }
     val searching = query.isNotBlank()
-    LaunchedEffect(query, revision) {
+    LaunchedEffect(query, revision, library) {
         files = emptyList()
         if (searching) {
             kotlinx.coroutines.delay(160)
-            try { files = store.search(query.trim()) }
+            try { files = store.search(query.trim(), library) }
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (_: Exception) { model.say("Архив недоступен для поиска") }
         }
@@ -158,10 +166,7 @@ private fun Routes(model: HubModel) {
     when (destination) {
         "areas" -> { Areas(areas, initialAssetId = assetId, documents = { id ->
             val linked = details.filter { id in it.links.split(",") }
-            val versions by produceState(emptyList<dev.lifehub.storage.ArchiveVersion>(), linked) {
-                if (linked.isNotEmpty()) try { value = store.list().filter { row -> linked.any { it.versionId == row.id } } }
-                catch (_: Exception) { model.say("Не удалось открыть архив") }
-            }
+            val versions = library.filter { row -> linked.any { it.versionId == row.id } }
             versions.forEach { file ->
                 TextButton({ documentId = file.id; archive = true }) { Text("${file.title} · версия ${file.version}") }
             }
@@ -216,9 +221,20 @@ private fun Routes(model: HubModel) {
             }
             if (!searching && !history) {
                 val today = LocalDate.now()
-                val due = details.filter { d -> d.endDay != null && LocalDate.parse(d.endDay) <= today.plusDays(30) }
-                items(due, key = { "due-" + it.versionId }) { d ->
-                    TextButton({ documentId = d.versionId; archive = true }) { Text("Документ · " + d.status(today)) }
+                val byId = library.associateBy { it.id }
+                val upcoming = details.filterNot { it.archived || it.versionId !in byId }
+                    .groupBy { it.seriesId }.values.mapNotNull { group ->
+                        val state = seriesState(group.map { it.period() }, today)
+                        val due = state.due ?: return@mapNotNull null
+                        if (due.end!! > today.plusDays(30)) return@mapNotNull null
+                        val file = byId.getValue(due.id)
+                        Triple(file, state.gapAfter != null, due.end)
+                    }.sortedBy { it.third }
+                items(upcoming, key = { "due-" + it.first.id }) { (file, gap, end) ->
+                    val prefix = if (gap) "Разрыв после" else if (end < today) "Истёк" else "До"
+                    TextButton({ documentId = file.id; archive = true }) {
+                        Text("${file.title} · $prefix ${end.format(DateTimeFormatter.ofPattern("dd.MM.yyyy"))}")
+                    }
                 }
             }
             items(foundAssets, key = { "asset-" + it.id }) { asset ->

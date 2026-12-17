@@ -10,7 +10,7 @@ import androidx.sqlite.db.SupportSQLiteOpenHelper
 import net.zetetic.database.sqlcipher.SQLiteDatabase
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 
-@Database(entities = [Entry::class, dev.lifehub.areas.Asset::class, dev.lifehub.areas.AreaFact::class, DocumentDetails::class, CaptureDraft::class], version = 5, exportSchema = true)
+@Database(entities = [Entry::class, dev.lifehub.areas.Asset::class, dev.lifehub.areas.AreaFact::class, DocumentDetails::class, CaptureDraft::class, RestoreReceipt::class], version = 6, exportSchema = true)
 abstract class LifeDatabase : RoomDatabase(), java.io.Closeable {
     override fun close() = super.close()
     abstract fun entries(): EntryDao
@@ -20,6 +20,13 @@ abstract class LifeDatabase : RoomDatabase(), java.io.Closeable {
     abstract fun documents(): DocumentDao
 
     companion object {
+        private val migration5To6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE restore_receipt (token TEXT NOT NULL PRIMARY KEY, fileCount INTEGER NOT NULL)")
+                db.execSQL("ALTER TABLE document_details ADD COLUMN preferred INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE document_details ADD COLUMN archived INTEGER NOT NULL DEFAULT 0")
+            }
+        }
         private val migration4To5 = object : Migration(4, 5) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("""CREATE TABLE IF NOT EXISTS capture_drafts (
@@ -60,7 +67,7 @@ abstract class LifeDatabase : RoomDatabase(), java.io.Closeable {
             try {
                 val database = Room.databaseBuilder(app, LifeDatabase::class.java, vault.database.path)
                     .openHelperFactory(CipherFactory(password))
-                    .addMigrations(migration1To2, migration2To3, migration3To4, migration4To5)
+                    .addMigrations(migration1To2, migration2To3, migration3To4, migration4To5, migration5To6)
                     .enableMultiInstanceInvalidation()
                     .build()
                 try {

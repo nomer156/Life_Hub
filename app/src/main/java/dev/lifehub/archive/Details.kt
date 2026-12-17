@@ -29,6 +29,8 @@ internal fun Details(file: ArchiveVersion, db: LifeDatabase) {
     val series = all.orEmpty().filter { it.seriesId == file.seriesId && it.versionId != file.id }
     var links by remember { mutableStateOf((item ?: series.lastOrNull())?.links.orEmpty().split(",").filter { it.isNotEmpty() }.toSet()) }
     val scope = rememberCoroutineScope()
+    var preferred by remember { mutableStateOf(item?.preferred == true) }
+    var archived by remember { mutableStateOf(item?.archived == true) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     fun parse(value: String) = value.takeIf { it.isNotBlank() }?.let { LocalDate.parse(it.trim(), format) }
@@ -50,6 +52,14 @@ internal fun Details(file: ArchiveVersion, db: LifeDatabase) {
                     dates == null || from > to -> Text("Проверьте даты", color = MaterialTheme.colorScheme.error)
                     overlap && (start.isNotEmpty() || end.isNotEmpty()) -> Text("Срок пересекается с другой версией. Проверьте обе даты.")
                 }
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Checkbox(preferred, { preferred = it })
+                    Text("Подтверждаю выбор этой версии в её периоде")
+                }
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Checkbox(archived, { archived = it })
+                    Text("В историю без напоминаний")
+                }
                 Text("Связанные объекты", style = MaterialTheme.typography.titleMedium)
                 if (assets.isEmpty()) Text("Создайте объект в разделе «Области».")
                 assets.filter { !it.archived || it.id in links }.forEach { asset ->
@@ -66,7 +76,7 @@ internal fun Details(file: ArchiveVersion, db: LifeDatabase) {
             scope.launch {
                 try {
                     db.documents().save(DocumentDetails(file.id, file.seriesId, dates?.first?.toString(),
-                        dates?.second?.toString(), links.joinToString(",")))
+                        dates?.second?.toString(), links.joinToString(","), preferred && !archived, archived))
                     edit = false
                 } catch (_: Exception) { error = "Не удалось сохранить" } finally { busy = false }
             }

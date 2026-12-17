@@ -22,8 +22,7 @@ private fun requireLocal(app: Context, uri: Uri) {
     require(uri.scheme == "content" && uri.authority == "com.android.externalstorage.documents")
     val id = if (DocumentsContract.isTreeUri(uri)) DocumentsContract.getTreeDocumentId(uri)
         else DocumentsContract.getDocumentId(uri)
-    require(id.startsWith("primary:") && DocumentsContract.isDocumentUri(app, uri) ||
-        id.startsWith("primary:") && DocumentsContract.isTreeUri(uri))
+    require(id.startsWith("primary:") && (DocumentsContract.isDocumentUri(app, uri) || DocumentsContract.isTreeUri(uri)))
 }
 
 @Composable
@@ -94,7 +93,7 @@ fun BackupPanel(db: LifeDatabase) {
     val restore = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { importing = true; pending = it }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Зашифрованная копия", style = MaterialTheme.typography.titleMedium)
-        Text("Записи и все версии файлов. Выберите подпапку внутренней памяти без автосинхронизации. Копия останется вне приложения. Пароль восстановить нельзя.", style = MaterialTheme.typography.bodySmall)
+        Text("Записи и версии файлов без корзины и черновика. Выберите подпапку внутренней памяти без автосинхронизации. Копия останется вне приложения. Пароль восстановить нельзя.", style = MaterialTheme.typography.bodySmall)
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         Button({ export.launch(null) }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Сохранить в папку") }
         OutlinedButton({ restore.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Восстановить из файла") }

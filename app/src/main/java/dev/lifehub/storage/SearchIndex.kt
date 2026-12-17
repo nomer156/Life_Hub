@@ -14,6 +14,7 @@ internal class SearchIndex(private val context: Context, name: String) {
     private val vault = DatabaseKey(context, "$name.search-v1")
     private companion object {
         val serial = Mutex()
+        val publication = Mutex()
         val databaseMutex = Mutex()
         val words = Regex("[\\p{L}\\p{N}]+")
     }
@@ -47,11 +48,25 @@ internal class SearchIndex(private val context: Context, name: String) {
         }
     }
 
+    private fun expression(query: String) = words.findAll(normalize(query.take(150))).take(12)
+        .joinToString(" AND ") { "\"${it.value}\"*" }
+
+    suspend fun page(id: String, query: String): Int {
+        val phrase = expression(query)
+        if (!vault.database.exists() || phrase.isBlank()) return 0
+        return try {
+            database { db ->
+                db.query("SELECT page FROM pages WHERE pages MATCH ? AND id=? ORDER BY page LIMIT 1",
+                    arrayOf<Any>(phrase, id)).use { if (it.moveToFirst()) it.getInt(0) else 0 }
+            }
+        } catch (e: CancellationException) { throw e } catch (_: Exception) { 0 }
+    }
+
     suspend fun search(files: List<ArchiveVersion>, query: String): List<ArchiveVersion> {
         val needle = normalize(query.trim().take(150))
         if (needle.isEmpty() || files.isEmpty()) return files
         val titles = files.filter { normalize(it.title).contains(needle) }
-        val expression = words.findAll(needle).take(12).joinToString(" AND ") { "\"${it.value}\"*" }
+        val expression = expression(query)
         if (expression.isBlank() || !vault.database.exists()) return titles
         val matches: Set<String> = try {
             database { db ->
@@ -66,6 +81,22 @@ internal class SearchIndex(private val context: Context, name: String) {
             return titles
         }
         return (titles + files.filter { it.id in matches }).distinctBy { it.id }
+    }
+
+    /** Serialize publication with deletion. A slow OCR pass must not delay a delete. */
+    suspend fun mutate(id: String, change: suspend () -> Unit) = withContext(Dispatchers.IO) {
+        publication.withLock {
+            if (vault.database.exists()) database { db ->
+                db.beginTransaction()
+                try {
+                    db.execSQL("DELETE FROM pages WHERE id=?", arrayOf<Any>(id))
+                    db.execSQL("DELETE FROM progress WHERE id=?", arrayOf<Any>(id))
+                    db.setTransactionSuccessful()
+                } finally { db.endTransaction() }
+            }
+            change()
+            revision.value++
+        }
     }
 
     suspend fun resume(store: ArchiveStore) = withContext(Dispatchers.IO) {
@@ -116,13 +147,16 @@ internal class SearchIndex(private val context: Context, name: String) {
                 val text = normalize(reader.extract(bytes, file.mime, page))
                 currentCoroutineContext().ensureActive()
                 require(text.length <= 1_000_000)
-                db.beginTransaction()
-                try {
+                publication.withLock {
+                    if (!store.isLive(file.id)) return
+                    db.beginTransaction()
+                    try {
                     db.execSQL("INSERT INTO pages(id,page,body) VALUES(?,?,?)", arrayOf<Any>(file.id, page, text))
                     db.execSQL("INSERT OR REPLACE INTO progress VALUES(?,?,?)", arrayOf<Any>(file.id, page + 1, total))
                     db.setTransactionSuccessful()
                 } finally { db.endTransaction() }
-                revision.value++
+                    revision.value++
+                }
             }
         } finally { bytes.fill(0) }
     }

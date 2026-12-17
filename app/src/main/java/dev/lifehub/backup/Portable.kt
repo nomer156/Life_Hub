@@ -16,11 +16,12 @@ import kotlinx.coroutines.withContext
 
 /** Logical snapshot. Never transfer Android Keystore keys, notifications or derived indexes. */
 internal object Portable {
-    private const val MAGIC = 0x4c484204 // LHB, Room schema 4
+    private const val OLD_MAGIC = 0x4c484204
+    private const val MAGIC = 0x4c484206 // LHB v6, also reads alpha02 copies
     private const val LIMIT = 12 * 1024 * 1024
-    private val tables = linkedMapOf(
+    private fun tables(format: Int) = linkedMapOf(
         "entries" to "id,title,kind,createdAt,dueAt,completed,day,snoozeAt",
-        "document_details" to "versionId,seriesId,startDay,endDay,links",
+        "document_details" to if (format == OLD_MAGIC) "versionId,seriesId,startDay,endDay,links" else "versionId,seriesId,startDay,endDay,links,preferred,archived",
         "area_assets" to "id,title,kind,archived",
         "area_facts" to "id,assetId,preset,title,onDay,amount,reading,months,distance,created,revision,deleted"
     )
@@ -35,10 +36,10 @@ internal object Portable {
     }
 
     // Unique random salt per file; the counter authenticates order under its fresh per-file key.
-    private class Records(private val secret: SecretKeySpec) {
+    private class Records(private val secret: SecretKeySpec, private val format: Int = MAGIC) {
         private var counter = 0L
         private fun cipher(mode: Int): Cipher {
-            val nonce = java.nio.ByteBuffer.allocate(12).putInt(MAGIC).putLong(counter++).array()
+            val nonce = java.nio.ByteBuffer.allocate(12).putInt(format).putLong(counter++).array()
             return Cipher.getInstance("AES/GCM/NoPadding").apply {
                 init(mode, secret, GCMParameterSpec(128, nonce))
             }
@@ -71,14 +72,22 @@ internal object Portable {
             val records = Records(key(password, salt))
             val files = store.list().sortedBy { it.version }
             require(files.size <= 10000)
+            val included = files.mapTo(hashSetOf()) { it.id }
             val header = encode {
                 writeInt(files.size)
                 db.runInTransaction(Runnable {
-                    for ((table, columns) in tables) {
+                    for ((table, columns) in tables(MAGIC)) {
                         db.openHelper.readableDatabase.query("SELECT $columns FROM $table").use { rows ->
                             require(rows.count <= 100000)
-                            writeInt(rows.count)
+                            val filtered = table == "document_details"
+                            if (filtered) {
+                                var includedRows = 0
+                                while (rows.moveToNext()) if (rows.getString(0) in included) includedRows++
+                                writeInt(includedRows)
+                                rows.moveToPosition(-1)
+                            } else writeInt(rows.count)
                             while (rows.moveToNext()) {
+                                if (filtered && rows.getString(0) !in included) continue
                                 for (i in 0 until rows.columnCount) {
                                     when (rows.getType(i)) {
                                         Cursor.FIELD_TYPE_NULL -> writeByte(0)
@@ -110,8 +119,10 @@ internal object Portable {
     suspend fun restore(db: LifeDatabase, store: ArchiveStore, password: String, source: InputStream) =
         withContext(Dispatchers.IO) {
             val input = DataInputStream(source)
-            require(input.readInt() == MAGIC)
-            val records = Records(key(password, ByteArray(32).also { input.readFully(it) }))
+            val format = input.readInt()
+            require(format == MAGIC || format == OLD_MAGIC)
+            val versions = mutableMapOf<String, String>()
+            val records = Records(key(password, ByteArray(32).also { input.readFully(it) }), format)
             val raw = records.read(input)
             try {
                 val header = DataInputStream(raw.inputStream())
@@ -122,13 +133,14 @@ internal object Portable {
                     val file = with(meta) {
                         ArchiveVersion(readUTF(), readUTF(), readInt(), readUTF(), readUTF(), readLong(), readLong())
                     }
+                    require(meta.read() == -1 && versions.put(file.id, file.seriesId) == null)
                     file to records.read(input)
                 }, verifyEnd = {
                     require(records.read(input).isEmpty() && input.read() == -1)
-                }, commitDatabase = {
+                }, commitDatabase = { token ->
                     db.runInTransaction(Runnable {
                         val sql = db.openHelper.writableDatabase
-                        for ((table, columns) in tables) {
+                        for ((table, columns) in tables(format)) {
                             sql.query("SELECT 1 FROM $table LIMIT 1").use { check(!it.moveToFirst()) }
                             val width = columns.split(',').size
                             val placeholders = List(width) { "?" }.joinToString()
@@ -143,10 +155,12 @@ internal object Portable {
                                         else -> error("Unsupported value")
                                     }
                                 }
+                                validateRow(table, args, versions)
                                 sql.execSQL("INSERT INTO $table ($columns) VALUES ($placeholders)", args)
                             }
                         }
                         require(header.read() == -1)
+                        sql.execSQL("INSERT INTO restore_receipt VALUES (?, ?)", arrayOf<Any>(token, count))
                     })
                 })
             } finally { raw.fill(0) }

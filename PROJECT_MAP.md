@@ -58,3 +58,6 @@
 
 ## 17.12.2026 23:30 · Календарь и быстрый ввод
 Theme.kt, Capture.kt, HubModel.kt, MainActivity.kt. Room 5 хранит черновик ввода вне задач. Тестовые AVD на S в .tools/avd.
+
+## 17.12.2026 23:35 · Архив и перенос
+domain/VersionPolicy, archive/VersionLabels, storage/RecoveryTest, backup/Validate. Копии содержат активный архив без корзины, системных ключей и черновика. Подключены зависимости UI-тестов.

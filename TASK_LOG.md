@@ -29,3 +29,6 @@
 
 ## 17.12.2026 23:30 · Календарь и быстрый ввод
 Перенос: AOSP API 26, 35 и 36 для alpha02, по 17/17 instrumented. Добавлены темы, групповые покупки, черновик в SQLCipher, действия с отменой и проверкой версии записи. gradle --offline assembleDebug testDebugUnitTest assembleDebugAndroidTest lintDebug PASS, 19 JVM, adb am instrument 17/17 API 35. Lint 0 ошибок, 28 предупреждений.
+
+## 17.12.2026 23:35 · Архив и перенос
+Room 6, обратное чтение формата копий alpha02. Проверка структуры, маркер транзакции для возобновления переноса, шифрованная корзина, очистка FTS, переход к странице и ручной выбор версии. При первой сборке тест добавлен после начала компиляции и не увидел новый класс. Повторный запуск gradle --offline assembleDebug testDebugUnitTest assembleDebugAndroidTest и adb am instrument PASS. 22 JVM и 19 Android на API 35. Остановка имитировалась восстановлением стадий публикации. В реальном UI ввод двух покупок и возврат черновика после force-stop подтверждены.

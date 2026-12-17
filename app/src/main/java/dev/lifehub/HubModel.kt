@@ -37,6 +37,7 @@ class HubModel(private val app: Application) : AndroidViewModel(app) {
             try {
                 val database = LifeDatabase.open(app)
                 db = database
+                ArchiveStore(app).recoverRestore(database)
                 draft.value = database.entries().draft() ?: CaptureDraft()
                 // Recover a committed reminder even if the previous process died before scheduling it.
                 registerUpcoming(database, false)

@@ -49,7 +49,10 @@ class ArchiveStore internal constructor(context: Context, private val folder: St
     val indexRevision: kotlinx.coroutines.flow.StateFlow<Long> get() = index.revision
     val indexStatus: kotlinx.coroutines.flow.StateFlow<String?> get() = index.status
     suspend fun resumeIndexing() = index.resume(this)
-    suspend fun search(query: String): List<ArchiveVersion> = index.search(list(), query)
+    suspend fun search(query: String, catalog: List<ArchiveVersion>? = null): List<ArchiveVersion> =
+        index.search(catalog ?: list(), query)
+    suspend fun matchingPage(id: String, query: String) = index.page(id, query)
+    internal fun isLive(id: String) = File(directory, "$id.lhv").isFile
     private val vault = DatabaseKey(app, folder)
     private val directory = vault.database
     private data class Metadata(val item: ArchiveVersion, val hash: ByteArray)
@@ -86,7 +89,7 @@ class ArchiveStore internal constructor(context: Context, private val folder: St
         try {
             val mime = validate(bytes)
             val hash = digest(bytes)
-            val all = catalog(key)
+            val all = catalog(key) + catalog(key, "trash")
             if (all.any { MessageDigest.isEqual(hash, it.hash) }) {
                 throw ArchiveException(ArchiveFailure.DUPLICATE)
             }
@@ -145,13 +148,13 @@ class ArchiveStore internal constructor(context: Context, private val folder: St
         count: Int,
         next: () -> Pair<ArchiveVersion, ByteArray>,
         verifyEnd: () -> Unit,
-        commitDatabase: () -> Unit
+        commitDatabase: (String) -> Unit
     ) = access { key ->
-        check(catalog(key).isEmpty())
+        check(catalog(key).isEmpty() && catalog(key, "trash").isEmpty())
         val staging = File(directory, "restore")
-        if (staging.exists()) staging.listFiles()?.forEach { check(it.delete()) }
-        check(staging.isDirectory || staging.mkdir())
-        val published = mutableListOf<File>()
+        check(staging.mkdir())
+        var committed = false
+        val token = UUID.randomUUID().toString()
         val counters = mutableMapOf<String, Int>()
         try {
             repeat(count) {
@@ -162,7 +165,7 @@ class ArchiveStore internal constructor(context: Context, private val folder: St
                     require(UUID.fromString(id).toString() == id)
                     require(UUID.fromString(item.seriesId).toString() == item.seriesId)
                     require(item.title.length <= 200 && item.title.isNotBlank())
-                    require(item.version == (counters[item.seriesId] ?: 0) + 1)
+                    require(item.version > (counters[item.seriesId] ?: 0) && item.version < Int.MAX_VALUE)
                     counters[item.seriesId] = item.version
                     require(bytes.size in 1..MAX_SIZE && item.size == bytes.size.toLong())
                     require(validate(bytes) == item.mime)
@@ -191,23 +194,72 @@ class ArchiveStore internal constructor(context: Context, private val folder: St
             }
             verifyEnd()
             currentCoroutineContext().ensureActive()
-            val files = checkNotNull(staging.listFiles())
-            check(files.size == count)
-            for (file in files) {
-                val dest = File(directory, file.name)
-                check(!dest.exists())
-                Os.rename(file.path, dest.path)
-                published.add(dest)
+            File(staging, "receipt").outputStream().use {
+                it.write(token.toByteArray())
+                it.fd.sync()
             }
-            commitDatabase()
-        } catch (failure: Throwable) {
-            published.forEach { it.delete() }
-            throw failure
+            // Room commits the receipt with the rows. A process death after this line must
+            // finish publication on reopen, never silently delete verified originals.
+            commitDatabase(token)
+            committed = true
+            publish(staging, count)
         } finally {
-            staging.listFiles()?.forEach { it.delete() }
-            staging.delete()
+            if (!committed) discardUncommitted(staging)
         }
     }
+
+    private fun publish(staging: File, expected: Int) {
+        val remaining = checkNotNull(staging.listFiles()).filter { it.extension == "lhv" }
+        check(remaining.size + checkNotNull(directory.listFiles()).count { it.extension == "lhv" } == expected)
+        for (file in remaining) {
+            val dest = File(directory, file.name)
+            check(!dest.exists())
+            Os.rename(file.path, dest.path)
+        }
+        check(File(staging, "receipt").delete())
+        check(staging.delete())
+    }
+
+    private fun discardUncommitted(staging: File) {
+        checkNotNull(staging.listFiles()).forEach { check(it.delete()) }
+        check(staging.delete())
+    }
+
+    suspend fun recoverRestore(db: LifeDatabase) = withContext(Dispatchers.IO) {
+        lock.withLock {
+            val staging = File(directory, "restore")
+            if (!staging.exists()) return@withLock
+            val file = File(staging, "receipt")
+            val receipt = if (file.isFile) db.documents().receipt(file.readText()) else null
+            if (receipt == null) discardUncommitted(staging) else publish(staging, receipt.fileCount)
+        }
+    }
+
+    suspend fun trash(): List<ArchiveVersion> = access { key ->
+        catalog(key, "trash").map { it.item }.sortedByDescending { it.createdAt }
+    }
+
+    suspend fun moveToTrash(id: String, restore: Boolean = false) = index.mutate(id) {
+        access {
+            require(UUID.fromString(id).toString() == id)
+            val live = File(directory, "$id.lhv")
+            val hidden = File(directory, "$id.trash")
+            val destination = if (restore) live else hidden
+            check(!destination.exists())
+            Os.rename((if (restore) hidden else live).path, destination.path)
+        }
+    }
+
+    suspend fun eraseTrashed(id: String, db: LifeDatabase) = index.mutate(id) {
+        access {
+            require(UUID.fromString(id).toString() == id)
+            val hidden = File(directory, "$id.trash")
+            check(hidden.isFile && !File(directory, "$id.lhv").exists())
+            db.documents().forget(id)
+            check(hidden.delete())
+        }
+    }
+
     private suspend fun boundedRead(input: InputStream): ByteArray {
         val output = ByteArrayOutputStream()
         val buffer = ByteArray(65536)
@@ -244,8 +296,8 @@ class ArchiveStore internal constructor(context: Context, private val folder: St
         return checkNotNull(mime)
     }
 
-    private fun catalog(key: SecretKeySpec): List<Metadata> =
-        checkNotNull(directory.listFiles()).filter { it.extension == "lhv" }.map { file ->
+    private fun catalog(key: SecretKeySpec, extension: String = "lhv"): List<Metadata> =
+        checkNotNull(directory.listFiles()).filter { it.extension == extension }.map { file ->
             DataInputStream(file.inputStream()).use {
                 metadata(it, file.nameWithoutExtension, file.length(), key)
             }
@@ -272,6 +324,7 @@ class ArchiveStore internal constructor(context: Context, private val folder: St
             val raw = vault.load()
             try {
                 check(directory.isDirectory || directory.mkdir())
+                check(!File(directory, "restore").exists()) { "Restore pending" }
                 File(directory, "pending.tmp").delete()
                 action(SecretKeySpec(raw, "AES"))
             } finally {

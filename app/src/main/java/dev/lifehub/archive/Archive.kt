@@ -5,6 +5,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -42,13 +44,18 @@ private fun importError(error: Exception): String = when ((error as? ArchiveExce
 }
 
 @Composable
-fun Archive(db: dev.lifehub.storage.LifeDatabase, initialId: String?, onBack: () -> Unit) {
+fun Archive(db: dev.lifehub.storage.LifeDatabase, initialId: String?, initialQuery: String = "", onBack: () -> Unit) {
     val context = LocalContext.current.applicationContext
     val store = remember(context) { ArchiveStore(context) }
     val scope = rememberCoroutineScope()
     var versions by remember { mutableStateOf<List<ArchiveVersion>?>(null) }
     var refresh by remember { mutableIntStateOf(0) }
-    var query by remember { mutableStateOf("") }
+    var query by remember { mutableStateOf(initialQuery) }
+    var trash by rememberSaveable { mutableStateOf(false) }
+    var removed by remember { mutableStateOf<List<ArchiveVersion>>(emptyList()) }
+    var deleting by remember { mutableStateOf<ArchiveVersion?>(null) }
+    val details by remember(db) { db.documents().observe() }.collectAsState(emptyList())
+    val labels = remember(details, versions) { versionLabels(versions.orEmpty(), details, java.time.LocalDate.now()) }
     var selected by rememberSaveable { mutableStateOf(initialId) }
     var pendingSeries by rememberSaveable { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -64,7 +71,7 @@ fun Archive(db: dev.lifehub.storage.LifeDatabase, initialId: String?, onBack: ()
         if (query.isNotBlank()) {
             kotlinx.coroutines.delay(170)
             try {
-                hits = store.search(query)
+                hits = store.search(query, versions)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -74,7 +81,8 @@ fun Archive(db: dev.lifehub.storage.LifeDatabase, initialId: String?, onBack: ()
     }
     LaunchedEffect(refresh) {
         try {
-            versions = store.list().sortedByDescending { it.createdAt }
+            versions = store.list()
+            removed = store.trash()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -114,8 +122,35 @@ fun Archive(db: dev.lifehub.storage.LifeDatabase, initialId: String?, onBack: ()
             error = "Системный выбор файлов недоступен."
         }
     }
+    fun remove(file: ArchiveVersion, restore: Boolean = false) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            try {
+                if (trash && !restore) store.eraseTrashed(file.id, db)
+                else store.moveToTrash(file.id, restore)
+                selected = null
+                versions = null
+                removed = emptyList()
+                hits = null
+                refresh++
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { error = "Не удалось изменить архив. Обновите список." }
+            finally { busy = false }
+        }
+    }
+    deleting?.let { file ->
+        AlertDialog(onDismissRequest = { deleting = null },
+            title = { Text(if (trash) "Удалить навсегда?" else "Переместить в корзину?") },
+            text = { Text("Версия ${file.version} · ${file.title}\n" + if (trash)
+                "Восстановить эту версию из приложения будет нельзя." else
+                "Версия исчезнет из поиска и сроков. Вернуть её можно из корзины.") },
+            confirmButton = { TextButton({ deleting = null; remove(file) }) { Text(if (trash) "Удалить" else "В корзину") } },
+            dismissButton = { TextButton({ deleting = null }) { Text("Отмена") } })
+    }
     fun back() {
         if (busy) return
+        if (trash) { trash = false; return }
         if (selected == null) onBack() else {
             selected = null
             error = null
@@ -124,16 +159,19 @@ fun Archive(db: dev.lifehub.storage.LifeDatabase, initialId: String?, onBack: ()
     BackHandler { back() }
     val current = versions?.find { it.id == selected }
     Column(
-        Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = 16.dp),
+        Modifier.fillMaxSize().padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = ::back, enabled = !busy) { Text("Назад") }
             Text(
-                current?.title ?: "Архив", Modifier.weight(1f),
+                current?.title ?: if (trash) "Корзина" else "Архив", Modifier.weight(1f),
                 style = MaterialTheme.typography.titleLarge, maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            if (current != null) IconButton({ deleting = current }, enabled = !busy) {
+                Icon(androidx.compose.ui.res.painterResource(dev.lifehub.R.drawable.ic_delete), "В корзину")
+            } else if (!trash) TextButton({ trash = true }, enabled = !busy) { Text("Корзина · ${removed.size}") }
         }
         indexStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -141,10 +179,21 @@ fun Archive(db: dev.lifehub.storage.LifeDatabase, initialId: String?, onBack: ()
             Text(it, color = MaterialTheme.colorScheme.error)
             TextButton(onClick = { error = null; refresh++ }) { Text("Обновить архив") }
         }
-        if (current != null) {
+        if (trash) {
+            if (removed.isEmpty()) Text("Корзина пуста")
+            LazyColumn {
+                items(removed, key = { it.id }) { row ->
+                    Text("${row.title} · версия ${row.version}")
+                    Row(Modifier.horizontalScroll(rememberScrollState())) {
+                        TextButton({ remove(row, true) }, enabled = !busy) { Text("Восстановить") }
+                        TextButton({ deleting = row }, enabled = !busy) { Text("Удалить навсегда") }
+                    }
+                }
+            }
+        } else if (current != null) {
             key(current.id) {
                 Details(current, db)
-                Viewer(store, current, versions.orEmpty().count { it.seriesId == current.seriesId }, busy) {
+                Viewer(store, current, query, busy) {
                     pick(current.seriesId)
                 }
             }
@@ -180,6 +229,7 @@ fun Archive(db: dev.lifehub.storage.LifeDatabase, initialId: String?, onBack: ()
                                 Column(Modifier.fillMaxWidth()) {
                                     Text(file.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                     val date = DateFormat.getDateInstance().format(Date(file.createdAt))
+                                    labels[file.id]?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                                     Text("Версия ${file.version} · $date", style = MaterialTheme.typography.bodySmall)
                                 }
                             }
@@ -198,12 +248,12 @@ fun Archive(db: dev.lifehub.storage.LifeDatabase, initialId: String?, onBack: ()
 private fun ColumnScope.Viewer(
     store: ArchiveStore,
     file: ArchiveVersion,
-    count: Int,
+    query: String,
     busy: Boolean,
     addVersion: () -> Unit
 ) {
     val context = LocalContext.current.applicationContext
-    var page by rememberSaveable { mutableIntStateOf(0) }
+    var page by rememberSaveable { mutableIntStateOf(-1) }
     var preview by remember { mutableStateOf<Preview?>(null) }
     var failed by remember { mutableStateOf(false) }
     var retry by remember { mutableIntStateOf(0) }
@@ -211,6 +261,7 @@ private fun ColumnScope.Viewer(
     LaunchedEffect(page, retry) {
         preview = null
         failed = false
+        if (page == -1) { page = store.matchingPage(file.id, query); return@LaunchedEffect }
         val requestedPage = page
         try {
             preview = withContext(Dispatchers.IO) {
@@ -227,7 +278,7 @@ private fun ColumnScope.Viewer(
             failed = true
         }
     }
-    Text("Версия ${file.version} из $count · ${file.mime.substringAfter('/').uppercase()}")
+    Text("Версия ${file.version} · ${file.mime.substringAfter('/').uppercase()}")
     Box(Modifier.fillMaxWidth().weight(1f).clipToBounds(), contentAlignment = Alignment.Center) {
         val image = preview
         if (image != null) {
