@@ -22,3 +22,4 @@ APK создаётся в app/build/outputs/apk/debug/. Для инструме�
 
 ## Продолжение
 См. HANDOFF.md, PROJECT_CONTEXT.md и TASK_LOG.md. Спецификация v0.5 описывает целевой продукт. Исторические архивы и HTML остаются в локальном пакете проектирования.
+[Скачать тестовую сборку LifeHub.apk](https://github.com/nomer156/Life_Hub/raw/refs/heads/main/LifeHub.apk)

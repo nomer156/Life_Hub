@@ -7,8 +7,9 @@ local.properties
 *.jks
 *.keystore
 *.apk
-archive/
+/archive/
 prototype.html
 *.png
 tests/
 /MANIFEST.sha256
+!/LifeHub.apk
