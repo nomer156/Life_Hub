@@ -19,6 +19,8 @@ data class Entry(
     val createdAt: Long = System.currentTimeMillis(),
     val dueAt: Long? = null,
     val completed: Boolean = false,
+    val day: String? = null,
+    val snoozeAt: Long? = null,
 )
 
 @Dao
@@ -29,7 +31,7 @@ interface EntryDao {
     @Query("SELECT * FROM entries WHERE id = :id")
     suspend fun find(id: String): Entry?
 
-    @Query("SELECT * FROM entries WHERE kind = 'REMINDER' AND completed = 0 AND dueAt > :after ORDER BY dueAt, id")
+    @Query("SELECT * FROM entries WHERE kind IN ('REMINDER','EVENT_ALERT') AND completed = 0 AND COALESCE(snoozeAt,dueAt) > :after ORDER BY dueAt, id")
     suspend fun upcomingReminders(after: Long): List<Entry>
 
     @Insert

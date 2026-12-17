@@ -40,8 +40,96 @@ class ArchiveStoreTest {
         assertEquals(1, preview.pageCount)
         assertEquals(Color.BLUE, preview.bitmap.getPixel(20, 20))
     }
+    @Test
+    fun offlineRussianPictureAndEncryptedSearchSurviveReopen() = runBlocking {
+        val bitmap = Bitmap.createBitmap(1600, 400, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(Color.WHITE)
+        val brush = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.BLACK
+            textSize = 96f
+        }
+        val canvas = android.graphics.Canvas(bitmap)
+        canvas.drawText("Страхование автомобиля", 60f, 150f, brush)
+        canvas.drawText("Срок действия договора", 60f, 290f, brush)
+        val data = ByteArrayOutputStream()
+        check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, data))
+        bitmap.recycle()
+        val item = store.importStream(data.toByteArray().inputStream(), "fixture.png", null)
+        store.resumeIndexing()
+        assertEquals(null, store.indexStatus.value)
+        val reopened = ArchiveStore(app, folder)
+        reopened.resumeIndexing()
+        assertEquals(0L, reopened.indexRevision.value)
+        assertEquals(listOf(item), reopened.search("страхован"))
+        assertTrue(reopened.search("Без совпадений").isEmpty())
+        val db = DatabaseKey(app, "$folder.search-v1").database.readBytes()
+        assertFalse(db.toString(Charsets.UTF_8).contains("страхован"))
+    }
+
+    @Test
+    fun secondPdfPageAndVersionSearch() = runBlocking {
+        val buffer = ByteArrayOutputStream()
+        val pdf = android.graphics.pdf.PdfDocument()
+        try {
+            listOf("Приложение договора", "Страхование автомобиля").forEachIndexed { index, text ->
+                val page = pdf.startPage(android.graphics.pdf.PdfDocument.PageInfo.Builder(800, 250, index + 1).create())
+                page.canvas.drawColor(Color.WHITE)
+                page.canvas.drawText(text, 40f, 120f, android.graphics.Paint().apply { textSize = 48f })
+                pdf.finishPage(page)
+            }
+            pdf.writeTo(buffer)
+        } finally { pdf.close() }
+        val version = store.importStream(buffer.toByteArray().inputStream(), "fixture.pdf", null)
+        store.resumeIndexing()
+        assertEquals(2L, store.indexRevision.value)
+        assertEquals(listOf(version), store.search("страхован"))
+        assertEquals(listOf(version), store.search("прилож"))
+    }
+    @Test
+    fun portableCopyChecksPasswordAndPreservesIds() = runBlocking {
+        val original = store.importStream(image(Color.MAGENTA).inputStream(), "photo", null)
+        val second = store.importStream(image(Color.YELLOW).inputStream(), "photo2", original.seriesId)
+        val entry = Entry(title = "PRIVATE_SYNTHETIC_BACKUP")
+        val pass = UUID.randomUUID().toString()
+        val encrypted = ByteArrayOutputStream()
+        val targetName = "$folder-restored"
+        val target = ArchiveStore(app, targetName)
+        try {
+            LifeDatabase.openNamed(app, "$folder-a.db").use { db ->
+                db.entries().insert(entry)
+                dev.lifehub.backup.Portable.export(db, store, pass, encrypted)
+            }
+            val bytes = encrypted.toByteArray()
+            assertFalse(bytes.toString(Charsets.UTF_8).contains(entry.title))
+            LifeDatabase.openNamed(app, "$folder-b.db").use { db ->
+                suspend fun recover(key: String, data: ByteArray) =
+                    dev.lifehub.backup.Portable.restore(db, target, key, data.inputStream())
+                assertTrue(runCatching { recover(pass + "!", bytes) }.isFailure)
+                assertTrue(runCatching { recover(pass, bytes.copyOf(bytes.size - 1)) }.isFailure)
+                assertTrue(target.list().isEmpty())
+                assertEquals(null, db.entries().find(entry.id))
+                recover(pass, bytes)
+                assertEquals(entry, db.entries().find(entry.id))
+                assertEquals(setOf(original, second), target.list().toSet())
+                assertArrayEquals(store.read(second.id), target.read(second.id))
+            }
+        } finally {
+            for (name in listOf("$folder-a.db", "$folder-b.db", targetName)) {
+                val key = DatabaseKey(app, name)
+                key.database.listFiles()?.forEach { it.delete() }
+                for (suffix in listOf("", "-wal", "-shm", "-journal", ".key")) {
+                    File(app.noBackupFilesDir, name + suffix).delete()
+                }
+                KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(key.alias)
+            }
+        }
+    }
     @After
     fun teardown() {
+        val index = DatabaseKey(app, "$folder.search-v1")
+        index.database.delete()
+        index.envelope.delete()
+        KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(index.alias)
         vault.database.listFiles()?.forEach { it.delete() }
         vault.database.delete()
         vault.envelope.delete()

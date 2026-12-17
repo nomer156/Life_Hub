@@ -54,3 +54,4 @@
 - app/src/main/java/dev/lifehub/ — MainActivity.kt и HubModel.kt для главной, domain/ для разбора ввода и проекции ТО, storage/ для Room, Keystore и шифрованного архива, archive/ для импорта и просмотра, alerts/ для локальных сигналов.
 - app/schemas — схема Room. app/src/test и app/src/androidTest — доменные и инструментальные тесты.
 - .gitignore — локальные исключения. .tools/ содержит SDK, AVD, Gradle, ключ debug, временные файлы и журналы только в подготовленной копии. Не публиковать. Архивы, HTML, PNG и старые Python-тесты остаются локально.
+17.12.2026 · LifeHub.apk — копия для телефона. dev/lifehub/planner — календарь и редактор, areas — объекты и учёт, backup — шифрованный перенос, Settings — доступ. storage/SearchIndex, archive/PageText и assets/ocr — локальный поиск и модели с лицензиями. Схемы 3 и 4 включены.

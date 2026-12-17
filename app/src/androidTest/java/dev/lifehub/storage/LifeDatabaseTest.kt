@@ -107,7 +107,7 @@ class LifeDatabaseTest {
         createLegacyDatabase()
         repeat(2) {
             open().use { db ->
-                assertEquals(2, db.openHelper.writableDatabase.version)
+                assertEquals(4, db.openHelper.writableDatabase.version)
                 assertEquals(sample, db.entries().find(sample.id))
             }
         }

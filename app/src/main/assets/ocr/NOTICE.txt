@@ -1,0 +1,10 @@
+Tesseract4Android 4.9.0, Copyright 2019 Adaptech s.r.o., Robert Pösel
+https://github.com/adaptech-cz/Tesseract4Android/tree/4.9.0 (Apache 2.0, see LICENSE)
+AAR SHA256 BCE5D6413A1A5AE3D7240033FBBC851BA3217D0A08D9769400E17A077F42CB2A
+Tesseract OCR 5.5.1 (see tesseract-LICENSE.txt), Leptonica 1.85.0 (see leptonica-LICENSE.txt)
+libpng 1.6.48 (see libpng-LICENSE.txt), libjpeg 9f (see IJG-README.txt)
+This software is based in part on the work of the Independent JPEG Group.
+Unmodified models from https://github.com/tesseract-ocr/tessdata_fast/tree/4.1.0
+Apache 2.0, see LICENSE. SHA-256:
+E16E5E036CCE1D9EC2B00063CF8B54472625B9E14D893A169E2B0DEDEB4DF225 rus.traineddata
+7D4322BD2A7749724879683FC3912CB542F19906C83BCC1A52132556427170B2 eng.traineddata

@@ -45,6 +45,11 @@ class ArchiveStore internal constructor(context: Context, private val folder: St
     constructor(context: Context) : this(context, "archive-v1")
 
     private val app = context.applicationContext
+    private val index = SearchIndex(app, folder)
+    val indexRevision: kotlinx.coroutines.flow.StateFlow<Long> get() = index.revision
+    val indexStatus: kotlinx.coroutines.flow.StateFlow<String?> get() = index.status
+    suspend fun resumeIndexing() = index.resume(this)
+    suspend fun search(query: String): List<ArchiveVersion> = index.search(list(), query)
     private val vault = DatabaseKey(app, folder)
     private val directory = vault.database
     private data class Metadata(val item: ArchiveVersion, val hash: ByteArray)
@@ -134,6 +139,75 @@ class ArchiveStore internal constructor(context: Context, private val folder: St
         }
     }
 
+    /** Re-encrypt validated originals under this installation's key. Publish only after
+     * the authenticated stream has been completely consumed and Room can commit. */
+    internal suspend fun restoreEmpty(
+        count: Int,
+        next: () -> Pair<ArchiveVersion, ByteArray>,
+        verifyEnd: () -> Unit,
+        commitDatabase: () -> Unit
+    ) = access { key ->
+        check(catalog(key).isEmpty())
+        val staging = File(directory, "restore")
+        if (staging.exists()) staging.listFiles()?.forEach { check(it.delete()) }
+        check(staging.isDirectory || staging.mkdir())
+        val published = mutableListOf<File>()
+        val counters = mutableMapOf<String, Int>()
+        try {
+            repeat(count) {
+                currentCoroutineContext().ensureActive()
+                val (item, bytes) = next()
+                try {
+                    val id = item.id
+                    require(UUID.fromString(id).toString() == id)
+                    require(UUID.fromString(item.seriesId).toString() == item.seriesId)
+                    require(item.title.length <= 200 && item.title.isNotBlank())
+                    require(item.version == (counters[item.seriesId] ?: 0) + 1)
+                    counters[item.seriesId] = item.version
+                    require(bytes.size in 1..MAX_SIZE && item.size == bytes.size.toLong())
+                    require(validate(bytes) == item.mime)
+                    val header = ByteArrayOutputStream()
+                    DataOutputStream(header).use {
+                        it.writeUTF(item.seriesId)
+                        it.writeInt(item.version)
+                        it.writeUTF(item.title)
+                        it.writeUTF(item.mime)
+                        it.writeLong(item.size)
+                        it.writeLong(item.createdAt)
+                        it.write(digest(bytes))
+                    }
+                    val sealed = encrypt(key, "$id/header", header.toByteArray())
+                    val stage = File(staging, "$id.lhv")
+                    check(stage.createNewFile())
+                    stage.outputStream().use {
+                        val out = DataOutputStream(it)
+                        out.writeInt(sealed.size)
+                        out.write(sealed)
+                        out.write(encrypt(key, "$id/body", bytes))
+                        out.flush()
+                        it.fd.sync()
+                    }
+                } finally { bytes.fill(0) }
+            }
+            verifyEnd()
+            currentCoroutineContext().ensureActive()
+            val files = checkNotNull(staging.listFiles())
+            check(files.size == count)
+            for (file in files) {
+                val dest = File(directory, file.name)
+                check(!dest.exists())
+                Os.rename(file.path, dest.path)
+                published.add(dest)
+            }
+            commitDatabase()
+        } catch (failure: Throwable) {
+            published.forEach { it.delete() }
+            throw failure
+        } finally {
+            staging.listFiles()?.forEach { it.delete() }
+            staging.delete()
+        }
+    }
     private suspend fun boundedRead(input: InputStream): ByteArray {
         val output = ByteArrayOutputStream()
         val buffer = ByteArray(65536)

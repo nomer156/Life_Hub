@@ -1,5 +1,8 @@
 package dev.lifehub
 
+import androidx.compose.runtime.saveable.rememberSaveable
+import dev.lifehub.planner.*
+import dev.lifehub.areas.Areas
 import android.Manifest
 import android.os.Build
 import android.os.Bundle
@@ -44,7 +47,7 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(colorScheme = lightColorScheme(primary = pine, secondaryContainer = mint,
                 surface = Color.White, background = paper, onBackground = pine)) {
                 Surface(Modifier.fillMaxSize(), color = paper) {
-                    Box(Modifier.safeDrawingPadding().imePadding()) { Home() }
+                    Box(Modifier.safeDrawingPadding().imePadding()) { PrivacyGate { Home() } }
                 }
             }
         }
@@ -62,6 +65,9 @@ private fun Home(model: HubModel = viewModel()) {
     var query by remember { mutableStateOf("") }
     var kind by remember { mutableStateOf(CaptureKind.TASK) }
     var selected by remember { mutableStateOf<Entry?>(null) }
+    var destination by rememberSaveable { mutableStateOf("home") }
+    var assetId by rememberSaveable { mutableStateOf<String?>(null) }
+    var createDay by remember { mutableStateOf<LocalDate?>(null) }
     var history by remember { mutableStateOf(false) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         if (it) model.reschedule() else model.notice.value = "Записи сохранены. Уведомления отключены."
@@ -71,18 +77,23 @@ private fun Home(model: HubModel = viewModel()) {
         else model.reschedule()
     }
     var documentId by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
-    if (archive) { Archive(documentId) { archive = false; documentId = null }; return }
+    if (archive && model.db != null && !broken) { Archive(model.db ?: return, documentId) { archive = false; documentId = null }; return }
     val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
     var files by remember { mutableStateOf<List<dev.lifehub.storage.ArchiveVersion>>(emptyList()) }
+    val store = remember { dev.lifehub.storage.ArchiveStore(context) }
+    val revision by store.indexRevision.collectAsStateWithLifecycle()
+    LaunchedEffect(store) { store.resumeIndexing() }
     val searching = query.isNotBlank()
-    LaunchedEffect(searching) {
+    LaunchedEffect(query, revision) {
+        files = emptyList()
         if (searching) {
-            try { files = dev.lifehub.storage.ArchiveStore(context).list() }
+            kotlinx.coroutines.delay(160)
+            try { files = store.search(query.trim()) }
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (_: Exception) { model.notice.value = "Архив недоступен для поиска" }
-        } else files = emptyList()
+        }
     }
-    val matches = if (searching) files.filter { it.title.contains(query.trim(), true) } else emptyList()
+    val matches = if (searching) files else emptyList()
     if (broken || data == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             if (!broken) CircularProgressIndicator()
@@ -94,6 +105,40 @@ private fun Home(model: HubModel = viewModel()) {
         return
     }
     val list = data.orEmpty()
+    val database = model.db ?: return
+    val areas = database.areas()
+    val assets by remember(areas) { areas.observeAssets() }.collectAsStateWithLifecycle(emptyList())
+    val facts by remember(areas) { areas.observeFacts() }.collectAsStateWithLifecycle(emptyList())
+    val details by remember(database) { database.documents().observe() }.collectAsStateWithLifecycle(emptyList())
+    val foundAssets = if (!searching) emptyList() else assets.filter { asset ->
+        asset.title.contains(query.trim(), true) || facts.any { it.assetId == asset.id && it.title.contains(query.trim(), true) }
+    }
+    fun back() { destination = "home"; assetId = null }
+    fun toggle(row: Entry) = model.save(row.copy(completed = !row.completed, snoozeAt = null))
+    fun submit(entry: Entry, fresh: Boolean) {
+        model.save(entry, new = fresh)
+        if (entry.kind in setOf("REMINDER", "EVENT_ALERT") && Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) enable()
+    }
+    if (selected != null || createDay != null) {
+        EntryEditor(selected, createDay, { submit(it, selected == null); selected = null; createDay = null },
+            { model.save(it, remove = true); selected = null }, { selected = null; createDay = null })
+    }
+    BackHandler(destination != "home") { back() }
+    when (destination) {
+        "areas" -> { Areas(areas, initialAssetId = assetId, documents = { id ->
+            val linked = details.filter { id in it.links.split(",") }
+            val versions by produceState(emptyList<dev.lifehub.storage.ArchiveVersion>(), linked) {
+                if (linked.isNotEmpty()) try { value = store.list().filter { row -> linked.any { it.versionId == row.id } } }
+                catch (_: Exception) { model.notice.value = "Не удалось открыть архив" }
+            }
+            versions.forEach { file ->
+                TextButton({ documentId = file.id; archive = true }) { Text("${file.title} · версия ${file.version}") }
+            }
+        }, onBack = ::back); return }
+        "settings" -> { Settings(database, ::back); return }
+        "calendar" -> { Planner(list, { selected = it }, { createDay = it }, ::toggle, ::back); return }
+    }
     val visible = remember(list, query, history) {
         list.filter { if (query.isBlank()) it.completed == history else it.title.contains(query.trim(), true) }
             .sortedBy { it.dueAt ?: Long.MAX_VALUE }
@@ -104,7 +149,8 @@ private fun Home(model: HubModel = viewModel()) {
     }
     BackHandler(query.isNotEmpty() || history) { query = ""; history = false }
     Box(Modifier.fillMaxSize()) {
-        LazyColumn(contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.fillMaxSize()) {
+        LazyColumn(modifier = Modifier.weight(1f), contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Image(painterResource(R.drawable.ic_logo), null, Modifier.size(44.dp))
@@ -128,13 +174,12 @@ private fun Home(model: HubModel = viewModel()) {
             }
             if (query.isBlank() && !history) item {
                 Capture(kind, { kind = it }, draft, { model.draft.value = it }, busy) { entry ->
-                    model.save(entry, new = true)
-                    if (entry.kind == "REMINDER" && Build.VERSION.SDK_INT >= 33) enable()
+                    submit(entry, true)
                 }
             }
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(when { query.isNotBlank() -> "Найдено · ${visible.size + matches.size}"
+                    Text(when { query.isNotBlank() -> "Найдено · ${visible.size + matches.size + foundAssets.size}"
                         history -> "Выполнено"; else -> "В планах" },
                         Modifier.weight(1f), fontSize = 22.sp, fontWeight = FontWeight.Bold)
                     if (query.isBlank()) TextButton({ history = !history }) {
@@ -142,12 +187,24 @@ private fun Home(model: HubModel = viewModel()) {
                     }
                 }
             }
+            if (!searching && !history) {
+                val today = LocalDate.now()
+                val due = details.filter { d -> d.endDay != null && LocalDate.parse(d.endDay) <= today.plusDays(30) }
+                items(due, key = { "due-" + it.versionId }) { d ->
+                    TextButton({ documentId = d.versionId; archive = true }) { Text("Документ · " + d.status(today)) }
+                }
+            }
+            items(foundAssets, key = { "asset-" + it.id }) { asset ->
+                Surface(onClick = { assetId = asset.id; destination = "areas" }, shape = RoundedCornerShape(18.dp)) {
+                    Text(asset.title, Modifier.fillMaxWidth().padding(16.dp))
+                }
+            }
             items(matches, key = { "archive-" + it.id }) { file ->
                 Surface(onClick = { documentId = file.id; archive = true }, shape = RoundedCornerShape(18.dp)) {
                     Text("${file.title} · версия ${file.version}", Modifier.fillMaxWidth().padding(16.dp))
                 }
             }
-            if (visible.isEmpty() && matches.isEmpty()) item {
+            if (visible.isEmpty() && matches.isEmpty() && foundAssets.isEmpty()) item {
                 Text(when { query.isNotBlank() -> "Совпадений нет"
                     history -> "Здесь появятся завершённые дела"
                     else -> "Пока дел нет. Добавьте первое в строке выше." }, color = Color.DarkGray)
@@ -161,37 +218,31 @@ private fun Home(model: HubModel = viewModel()) {
                     Surface(shape = RoundedCornerShape(18.dp), color = Color.White) {
                         Row(Modifier.fillMaxWidth().clickable { selected = row }.padding(vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(row.completed, { model.save(row.copy(completed = it)) }, enabled = !busy)
+                            Checkbox(row.completed, { toggle(row) }, enabled = !busy)
                             Column(Modifier.weight(1f)) {
                                 Text(row.title, textDecoration = if (row.completed) TextDecoration.LineThrough else null)
-                                row.dueAt?.let { Text(it.label(), fontSize = 13.sp, color = pine) }
+                                (row.snoozeAt ?: row.dueAt)?.let { Text(it.label(), fontSize = 13.sp, color = pine) } ?: row.day?.let { Text(it, fontSize = 13.sp) }
                             }
-                            if (row.kind == "REMINDER") Icon(painterResource(R.drawable.ic_reminder), "Напоминание")
+                            if (row.kind in setOf("REMINDER", "EVENT_ALERT")) Icon(painterResource(R.drawable.ic_reminder), "Напоминание")
                             Icon(painterResource(R.drawable.ic_chevron_right), "Изменить", Modifier.padding(10.dp))
                         }
                     }
                 }
             }
-            if (list.any { it.kind == "REMINDER" && !it.completed }) item {
+            if (list.any { it.kind in setOf("REMINDER", "EVENT_ALERT") && !it.completed }) item {
                 TextButton({ enable() }) { Text("Проверить и восстановить сигналы") }
             }
         }
-        SnackbarHost(snacks, Modifier.align(Alignment.BottomCenter))
-    }
-    selected?.let { item ->
-        var name by remember(item.id) { mutableStateOf(item.title) }
-        var delete by remember { mutableStateOf(false) }
-        AlertDialog(onDismissRequest = { selected = null },
-            title = { Text(if (delete) "Удалить запись?" else "Изменить название") },
-            text = { if (delete) Text(item.title) else OutlinedTextField(name, { name = it.take(300) }) },
-            confirmButton = {
-                TextButton({
-                    model.save(item.copy(title = name.trim()), remove = delete)
-                    selected = null
-                }, enabled = !busy && (delete || name.isNotBlank())) { Text(if (delete) "Удалить" else "Сохранить") }
-            }, dismissButton = {
-                TextButton({ if (delete) selected = null else delete = true }) { Text(if (delete) "Отмена" else "Удалить…") }
-            })
+        NavigationBar(containerColor = Color.White, windowInsets = WindowInsets(0)) {
+            listOf(Triple("home", "Сегодня", R.drawable.ic_today), Triple("calendar", "Календарь", R.drawable.ic_calendar),
+                Triple("areas", "Области", R.drawable.ic_home), Triple("settings", "Настройки", R.drawable.ic_settings))
+                .forEach { (route, label, icon) ->
+                    NavigationBarItem(selected = route == "home", onClick = { destination = route; query = ""; history = false },
+                        icon = { Icon(painterResource(icon), null) }, label = { Text(label, maxLines = 1, fontSize = 11.sp) })
+                }
+        }
+        }
+        SnackbarHost(snacks, Modifier.align(Alignment.BottomCenter).padding(bottom = 86.dp))
     }
 }
 
@@ -231,8 +282,8 @@ private fun Capture(kind: CaptureKind, choose: (CaptureKind) -> Unit, draft: Str
                             unfocusedContainerColor = Color.White, focusedIndicatorColor = Color.Transparent,
                             unfocusedIndicatorColor = Color.Transparent))
                     IconButton(onClick = {
-                        save(Entry(title = if (preview.date != null && preview.dueAt == null) draft.trim()
-                            else preview.title, kind = kind.name, dueAt = preview.dueAt?.toInstant()?.toEpochMilli()))
+                        save(Entry(title = preview.title, kind = kind.name,
+                            day = preview.date?.toString(), dueAt = preview.dueAt?.toInstant()?.toEpochMilli()))
                     }, enabled = preview.error == null && !busy) {
                         Icon(painterResource(R.drawable.ic_add), "Добавить")
                     }

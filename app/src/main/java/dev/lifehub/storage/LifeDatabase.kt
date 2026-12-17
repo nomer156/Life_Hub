@@ -10,12 +10,31 @@ import androidx.sqlite.db.SupportSQLiteOpenHelper
 import net.zetetic.database.sqlcipher.SQLiteDatabase
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 
-@Database(entities = [Entry::class], version = 2, exportSchema = true)
+@Database(entities = [Entry::class, dev.lifehub.areas.Asset::class, dev.lifehub.areas.AreaFact::class, DocumentDetails::class], version = 4, exportSchema = true)
 abstract class LifeDatabase : RoomDatabase(), java.io.Closeable {
     override fun close() = super.close()
     abstract fun entries(): EntryDao
 
+    abstract fun areas(): dev.lifehub.areas.AreaDao
+
+    abstract fun documents(): DocumentDao
+
     companion object {
+        private val migration3To4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""CREATE TABLE IF NOT EXISTS document_details (
+                    versionId TEXT NOT NULL PRIMARY KEY, seriesId TEXT NOT NULL,
+                    startDay TEXT, endDay TEXT, links TEXT NOT NULL)""")
+            }
+        }
+        private val migration2To3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE entries ADD COLUMN day TEXT")
+                db.execSQL("ALTER TABLE entries ADD COLUMN snoozeAt INTEGER")
+                dev.lifehub.areas.createAreaTables(db)
+            }
+        }
+
         private val migration1To2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE entries ADD COLUMN dueAt INTEGER")
@@ -35,7 +54,8 @@ abstract class LifeDatabase : RoomDatabase(), java.io.Closeable {
             try {
                 val database = Room.databaseBuilder(app, LifeDatabase::class.java, vault.database.path)
                     .openHelperFactory(CipherFactory(password))
-                    .addMigrations(migration1To2)
+                    .addMigrations(migration1To2, migration2To3, migration3To4)
+                    .enableMultiInstanceInvalidation()
                     .build()
                 try {
                     // Force validation and migrations here, rather than at first UI interaction.
