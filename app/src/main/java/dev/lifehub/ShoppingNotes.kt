@@ -54,6 +54,7 @@ private val noteShape = GenericShape { size, _ ->
 
 internal fun LazyListScope.shoppingNotes(
     rows: List<Entry>,
+    owners: Map<String, String>,
     busy: Boolean,
     edit: (Entry) -> Unit,
     toggle: (Entry) -> Unit,
@@ -65,13 +66,13 @@ internal fun LazyListScope.shoppingNotes(
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             if (maxWidth < 300.dp || LocalDensity.current.fontScale > 1.25f) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ShoppingNote(first, busy, edit, toggle, Modifier.fillMaxWidth())
-                    if (second != null) ShoppingNote(second, busy, edit, toggle, Modifier.fillMaxWidth())
+                    ShoppingNote(first, owners, busy, edit, toggle, Modifier.fillMaxWidth())
+                    if (second != null) ShoppingNote(second, owners, busy, edit, toggle, Modifier.fillMaxWidth())
                 }
             } else {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ShoppingNote(first, busy, edit, toggle, Modifier.weight(1f))
-                    if (second != null) ShoppingNote(second, busy, edit, toggle, Modifier.weight(1f))
+                    ShoppingNote(first, owners, busy, edit, toggle, Modifier.weight(1f))
+                    if (second != null) ShoppingNote(second, owners, busy, edit, toggle, Modifier.weight(1f))
                     else Spacer(Modifier.weight(1f))
                 }
             }
@@ -82,6 +83,7 @@ internal fun LazyListScope.shoppingNotes(
 @Composable
 private fun ShoppingNote(
     row: Entry,
+    owners: Map<String, String>,
     busy: Boolean,
     edit: (Entry) -> Unit,
     toggle: (Entry) -> Unit,
@@ -117,6 +119,12 @@ private fun ShoppingNote(
                 fontWeight = FontWeight.SemiBold, maxLines = 6, overflow = TextOverflow.Ellipsis,
                 textDecoration = if (row.completed) TextDecoration.LineThrough else null
             )
+            val details = listOfNotNull(row.quantity.takeIf { it.isNotBlank() }, row.estimate?.let { dev.lifehub.areas.rub(it) })
+            if (details.isNotEmpty()) Text(details.joinToString(" · "), Modifier.padding(horizontal = 12.dp),
+                color = ink, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+            val context = listOfNotNull(row.shoppingList.takeIf { it.isNotEmpty() }, owners[row.buyerId])
+            if (context.isNotEmpty()) Text(context.joinToString(" · "), Modifier.padding(horizontal = 12.dp),
+                color = ink.copy(alpha = 0.8f), style = MaterialTheme.typography.bodySmall)
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     .toggleable(row.completed, enabled = !busy, role = Role.Checkbox, onValueChange = { toggle(row) })

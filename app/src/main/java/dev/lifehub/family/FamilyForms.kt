@@ -42,13 +42,21 @@ internal fun MemberDialog(value: FamilyMember, people: List<FamilyMember>, error
     val existing = people.any { it.id == value.id }
     var name by remember(value.id) { mutableStateOf(value.name) }
     val duplicate = people.any { it.id != value.id && it.name.equals(name.trim(), true) }
-    val valid = name.isNotBlank() && !duplicate
+    var goal by remember(value.id) { mutableStateOf(value.goal) }
+    var price by remember(value.id) { mutableStateOf(if (value.goalPrice > 0) value.goalPrice.toString() else "") }
+    val valid = name.isNotBlank() && !duplicate && (goal.isBlank() || (price.toIntOrNull() ?: 0) in 1..100000)
     Form(if (existing) "Профиль" else "Новый участник", if (value.archived) "Вернуть в семью" else "Сохранить",
-        error, busy, valid, close, { save(value.copy(name = name.trim(), archived = false)) }) {
+        error, busy, valid, close, { save(value.copy(name = name.trim(), archived = false, goal = goal.trim(),
+            goalPrice = if (goal.isBlank()) 0 else price.toInt())) }) {
         OutlinedTextField(name, { name = it.take(40) }, Modifier.fillMaxWidth(), singleLine = true,
             isError = duplicate, label = { Text("Имя или псевдоним") })
         if (duplicate) Text("Такое имя уже есть. Уточните имя.", color = MaterialTheme.colorScheme.error)
         Text("За каждый балл задания участник получает единицу опыта и монету. Каждые 100 опыта открывают новый уровень.")
+        OutlinedTextField(goal, { goal = it.take(150) }, Modifier.fillMaxWidth(), singleLine = true,
+            label = { Text("На что копим?") }, placeholder = { Text("Например, поход в кино") })
+        if (goal.isNotBlank()) OutlinedTextField(price, { price = it.filter(Char::isDigit).take(6) }, Modifier.fillMaxWidth(),
+            label = { Text("Цена цели в монетах") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            singleLine = true, isError = price.isNotBlank() && (price.toIntOrNull() ?: 0) !in 1..100000)
         if (existing && !value.archived) {
             HorizontalDivider()
             Text("Профиль можно вернуть из архива. История и монеты сохранятся.")

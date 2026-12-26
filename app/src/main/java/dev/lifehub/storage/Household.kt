@@ -7,13 +7,16 @@ import java.time.LocalDate
 import java.util.UUID
 
 @Entity(tableName = "work_schedule")
-data class WorkSchedule(@PrimaryKey val id: Int = 1, val anchor: Long, val pattern: String, val holidays: Boolean = true)
+data class WorkSchedule(@PrimaryKey val id: Int = 1, val anchor: Long, val pattern: String, val holidays: Boolean = true,
+    @ColumnInfo(defaultValue = "''") val times: String = "")
 
 @Entity(tableName = "day_overrides")
 data class DayOverride(@PrimaryKey val day: Long, val status: String)
 
 @Entity(tableName = "family_members")
-data class FamilyMember(@PrimaryKey val id: String = UUID.randomUUID().toString(), val name: String, val archived: Boolean = false)
+data class FamilyMember(@PrimaryKey val id: String = UUID.randomUUID().toString(), val name: String, val archived: Boolean = false,
+    @ColumnInfo(defaultValue = "''") val goal: String = "",
+    @ColumnInfo(defaultValue = "0") val goalPrice: Int = 0)
 
 @Entity(tableName = "chores", indices = [Index("memberId")],
     foreignKeys = [ForeignKey(entity = FamilyMember::class, parentColumns = ["id"], childColumns = ["memberId"])])
@@ -41,6 +44,7 @@ abstract class HouseholdDao {
     suspend fun saveSchedule(value: WorkSchedule) {
         require(value.id == 1 && validDay(value.anchor) && value.pattern.length in 1..366 &&
             value.pattern.all { it == '0' || it == '1' })
+        require(dev.lifehub.planner.validShiftTimes(value.pattern, value.times))
         writeSchedule(value)
     }
     suspend fun setOverride(value: DayOverride) {
@@ -65,6 +69,16 @@ abstract class HouseholdDao {
              - COALESCE((SELECT SUM(price) FROM redemptions WHERE memberId=:id),0)""")
     protected abstract suspend fun balance(id: String): Long
 
+    @Query("UPDATE entries SET buyerId=NULL WHERE buyerId=:id AND completed=0 AND kind='SHOPPING'")
+    protected abstract suspend fun releaseShopping(id: String)
+
+    @Transaction
+    open suspend fun claimGoal(person: FamilyMember) {
+        require(active(person.id) == person && person.goal.isNotBlank())
+        redeem(Redemption(memberId = person.id, title = person.goal, price = person.goalPrice))
+        writeMember(person.copy(goal = "", goalPrice = 0))
+    }
+
     @Upsert protected abstract suspend fun writeMember(value: FamilyMember)
     @Upsert protected abstract suspend fun writeChore(value: Chore)
     @Delete protected abstract suspend fun deleteChore(value: Chore)
@@ -75,6 +89,9 @@ abstract class HouseholdDao {
     open suspend fun saveMember(value: FamilyMember) {
         require(value.name.isNotBlank() && value.name.length <= 40)
         require(!value.archived || !hasOpen(value.id))
+        require((value.goal.isEmpty() && value.goalPrice == 0) ||
+            (value.goal.isNotBlank() && value.goal.length <= 150 && value.goalPrice in 1..100000))
+        if (value.archived) releaseShopping(value.id)
         writeMember(value)
     }
 

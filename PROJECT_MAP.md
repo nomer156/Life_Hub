@@ -73,3 +73,6 @@ MainActivity.kt — группы сроков и перенос. Capture.kt — 
 
 ## 27.12.2026 · График, стикеры и семья · 1.0.0-beta.3
 planner/WorkCalendar и RussianHolidays, WORK_CALENDAR.md, ShoppingNotes.kt, family/FamilyScreen и FamilyForms, storage/Household, схема 8 и ic_family.xml. FAMILY_PLUS.md описывает границу локальных профилей.
+
+## 27.12.2026 · Покупки, цели, часы и сводки · 1.0.0-beta.4
+ProductEditor и ShoppingBoard отвечают за списки и чек. HubModel.checkout привязывает позиции к одной операции. areas/Overview показывает сводки. archive/ArchiveFilters и PageControls помогают найти и открыть версию. planner/ShiftTimes и ShiftTimesEditor задают часы смен. Схема 9 включает данные покупок, интервалы и цели.

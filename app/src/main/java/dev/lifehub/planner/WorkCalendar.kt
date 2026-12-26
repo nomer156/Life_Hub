@@ -41,17 +41,21 @@ internal fun WorkSchedule.summary(): String {
     }
 }
 
-internal data class ShiftDay(val working: Boolean, val holiday: String?, val manual: Boolean) {
+internal data class ShiftDay(val working: Boolean, val holiday: String?, val manual: Boolean, val window: ShiftWindow?) {
     val status get() = if (working) "Рабочий день" else "Выходной"
-    val label get() = listOfNotNull(status, holiday, "Вручную".takeIf { manual }).joinToString(" · ")
+    val label get() = listOfNotNull(status, window?.label, holiday, "Вручную".takeIf { manual }).joinToString(" · ")
 }
 
-internal fun shiftMonth(
-    month: YearMonth, rule: WorkSchedule, overrides: Map<Long, DayOverride>
-): Map<LocalDate, ShiftDay> {
-    val standard = rule.weekdays()
-    return (1..month.lengthOfMonth()).associate { n ->
+internal class ShiftCalendar(private val rule: WorkSchedule, private val overrides: Map<Long, DayOverride>) {
+    private val slots = rule.windows()
+    private val standard = rule.weekdays()
+
+    fun month(month: YearMonth) = (1..month.lengthOfMonth()).associate { n ->
         val date = month.atDay(n)
+        date to day(date)
+    }
+
+    fun day(date: LocalDate): ShiftDay {
         val day = date.toEpochDay()
         val manual = overrides[day]?.status
         val holiday = russianHoliday(date) ?: "Праздник".takeIf { manual == "HOLIDAY" }
@@ -64,7 +68,7 @@ internal fun shiftMonth(
             rule.holidays && holiday != null -> false
             else -> rule.pattern[index] == '1'
         }
-        date to ShiftDay(working, holiday, manual != null)
+        return ShiftDay(working, holiday, manual != null, if (working) slots[index] else null)
     }
 }
 
@@ -114,6 +118,7 @@ internal fun WorkOptions(
     var failed by remember { mutableStateOf(false) }
     var sizeApplied by remember { mutableStateOf(true) }
     val start = LocalDate.ofEpochDay(current.anchor)
+    val fits = remember(current) { validShiftTimes(current.pattern, current.times) }
     AlertDialog(
         onDismissRequest = { if (!busy) dismiss() },
         title = { Text("График работы") },
@@ -125,8 +130,10 @@ internal fun WorkOptions(
                         FilterChip(active, {
                             if (!active) sizeApplied = true
                             custom = cycle.isEmpty()
-                            if (!active) current = if (cycle == WEEK) weekdaySchedule(date)
-                                else WorkSchedule(anchor = date.toEpochDay(), pattern = cycle.ifEmpty { current.pattern }, holidays = false)
+                            if (!active && cycle.isNotEmpty()) current = current.repattern(cycle).copy(
+                                anchor = (if (cycle == WEEK) date.monday() else date).toEpochDay(),
+                                holidays = cycle == WEEK
+                            )
                         }, { Text(label) }, enabled = !busy)
                     }
                 }
@@ -149,9 +156,12 @@ internal fun WorkOptions(
                         Text("Начать с ${date.format(dayTitle)}")
                     }
                     if (custom) CycleEditor(current.pattern, !busy, { sizeApplied = it }) { pattern ->
-                        current = current.copy(pattern = pattern)
+                        current = current.repattern(pattern)
                     }
                 }
+                if ('1' in current.pattern) ShiftTimesEditor(current, !busy && sizeApplied) { current = it }
+                if (!fits) Text("Смена пересекается со следующей. Уточните время окончания.",
+                    color = MaterialTheme.colorScheme.error)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(if (current.weekdays()) "Праздники и переносы РФ" else "Отдыхать в праздники РФ", Modifier.weight(1f))
                     Switch(current.holidays, { current = current.copy(holidays = it) }, enabled = !busy)
@@ -172,7 +182,7 @@ internal fun WorkOptions(
                     finally { busy = false }
                 }
             }
-        }, enabled = !busy && sizeApplied) { Text("Сохранить") } },
+        }, enabled = !busy && sizeApplied && fits) { Text("Сохранить") } },
         dismissButton = { TextButton(dismiss, enabled = !busy) { Text("Отмена") } }
     )
 }

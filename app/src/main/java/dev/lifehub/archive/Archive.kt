@@ -1,12 +1,17 @@
 package dev.lifehub.archive
 
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.lazy.itemsIndexed
+import java.time.LocalDate
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -53,33 +58,59 @@ fun Archive(db: dev.lifehub.storage.LifeDatabase, initialId: String?, initialQue
     var refresh by remember { mutableIntStateOf(0) }
     var query by remember { mutableStateOf(initialQuery) }
     var format by rememberSaveable { mutableStateOf(ArchiveFormat.ALL) }
-    var limit by remember(query, format) { mutableIntStateOf(40) }
+    var deadline by remember { mutableStateOf(Deadline.ANY) }
+    var assetId by remember { mutableStateOf<String?>(null) }
+    var limit by remember(query, format, deadline, assetId) { mutableIntStateOf(40) }
     var trash by rememberSaveable { mutableStateOf(false) }
     var removed by remember { mutableStateOf<List<ArchiveVersion>>(emptyList()) }
     var unavailable by remember { mutableIntStateOf(0) }
     var deleting by remember { mutableStateOf<ArchiveVersion?>(null) }
     val details by remember(db) { db.documents().observe() }.collectAsState(emptyList())
-    val labels = remember(details, versions) { versionLabels(versions.orEmpty(), details, java.time.LocalDate.now()) }
+    val today by produceState(LocalDate.now()) {
+        while (true) { kotlinx.coroutines.delay(60_000); value = LocalDate.now() }
+    }
+    val assets by remember(db) { db.areas().observeAssets() }.collectAsState(emptyList())
+    val linked = remember(details) {
+        details.associate { it.versionId to it.links.split(',').filter(String::isNotBlank).toSet() }
+    }
+    val assetNames = remember(assets) { assets.associate { it.id to it.title } }
+    val options = remember(versions, assets, linked) {
+        val used = versions.orEmpty().flatMapTo(hashSetOf()) { linked[it.id].orEmpty() }
+        assets.filter { it.id in used }
+    }
+    val labels = remember(details, versions, today) { versionLabels(versions.orEmpty(), details, today) }
+    val ends = remember(versions, details, today) { relevantDeadlines(versions.orEmpty(), details, today) }
     var selected by rememberSaveable { mutableStateOf(initialId) }
     var startPage by remember { mutableIntStateOf(-1) }
     var pendingSeries by rememberSaveable { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
+    val listState = rememberLazyListState()
+    LaunchedEffect(query, format, deadline, assetId) { listState.scrollToItem(0) }
     val indexStatus by store.indexStatus.collectAsState()
-    val filtered = remember(versions, format) { versions?.filter(format::accepts) }
+    val catalog = remember(versions, format, assetId, linked) {
+        val owner = assetId
+        versions?.filter { format.accepts(it) && (owner == null || owner in linked[it.id].orEmpty()) }
+    }
+    val filtered = remember(catalog, deadline, ends, today) {
+        if (deadline == Deadline.ANY) catalog else catalog?.filter { file ->
+            val end = ends[file.id] ?: return@filter false
+            deadline == Deadline.DATED || deadline == end.bucket(today)
+        }
+    }
     var hits by remember(query, filtered, refresh, trash) { mutableStateOf<List<ArchiveHit>?>(null) }
 
     LaunchedEffect(refresh) { store.resumeIndexing() }
     LaunchedEffect(query, filtered, refresh, trash, selected, limit) {
         val requested = query.trim()
-        val catalog = filtered ?: return@LaunchedEffect
+        val candidates = filtered ?: return@LaunchedEffect
         if (requested.isNotEmpty() && !trash && selected == null) {
             kotlinx.coroutines.delay(160)
             try {
                 // Conflate indexing updates without restarting the debounce on every page.
                 store.indexRevision.collect {
-                    hits = store.searchWithContext(requested, catalog, limit)
+                    hits = store.searchWithContext(requested, candidates, limit)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -118,6 +149,8 @@ fun Archive(db: dev.lifehub.storage.LifeDatabase, initialId: String?, initialQue
                     selected = item.id
                     startPage = 0
                     format = ArchiveFormat.ALL
+                    assetId = null
+                    deadline = Deadline.ANY
                     query = ""
                     refresh++
                 } catch (cancelled: CancellationException) {
@@ -229,22 +262,30 @@ fun Archive(db: dev.lifehub.storage.LifeDatabase, initialId: String?, initialQue
                     }
                 }
             )
-            Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
-                ArchiveFormat.entries.forEach { option ->
-                    FilterChip(format == option, { format = option }, { Text(option.label) })
-                }
+            val counts = remember(catalog, ends, today) {
+                catalog.orEmpty().mapNotNull { ends[it.id]?.bucket(today) }.groupingBy { it }.eachCount()
             }
+            val constrained = format != ArchiveFormat.ALL || deadline != Deadline.ANY || assetId != null
             val all = remember(filtered) { filtered?.map { ArchiveHit(it) } }
             val result = if (query.isBlank()) all else hits
             val latest = remember(versions) {
                 versions.orEmpty().groupBy { it.seriesId }.mapValues { (_, files) -> files.maxOf { it.version } }
             }
-            val rows = remember(result, limit) {
-                result.orEmpty().take(limit).groupBy { it.file.seriesId }.values.map { group ->
+            val rows = remember(result, limit, deadline, ends) {
+                val ordered = if (deadline == Deadline.ANY) result.orEmpty()
+                    else result.orEmpty().sortedBy { ends[it.file.id] }
+                ordered.take(limit).groupBy { it.file.seriesId }.values.map { group ->
                     group.sortedByDescending { it.file.version }
                 }
             }
-            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            LazyColumn(Modifier.weight(1f), state = listState, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                item {
+                    ArchiveFilters(format, deadline, assetId, options, counts, query.isBlank(),
+                        { format = it }, { deadline = it }, { assetId = it })
+                    if (constrained) TextButton({
+                        deadline = Deadline.ANY; assetId = null; format = ArchiveFormat.ALL
+                    }) { Text("Сбросить фильтры") }
+                }
                 if (query.isBlank()) item {
                     Button({ pick(null) }, Modifier.fillMaxWidth(), enabled = !busy && versions != null && unavailable == 0) {
                         Text("Добавить документ или фото")
@@ -254,11 +295,22 @@ fun Archive(db: dev.lifehub.storage.LifeDatabase, initialId: String?, initialQue
                 }
                 if (result == null && error == null) item { CircularProgressIndicator() }
                 if (result != null && rows.isEmpty()) item {
-                    Text(if (query.isBlank() && format == ArchiveFormat.ALL)
+                    Text(if (query.isBlank() && !constrained)
                         "Здесь появятся ваши документы и фото." else "Нет совпадений")
                 }
-                items(rows, key = { it.first().file.seriesId }) { group ->
-                    var expanded by remember(query, format) { mutableStateOf(query.isNotBlank()) }
+                itemsIndexed(rows, key = { _, group -> group.first().file.seriesId }) { index, group ->
+                    if (deadline == Deadline.DATED) {
+                        val section = ends[group.first().file.id]?.bucket(today)
+                        val previous = rows.getOrNull(index - 1)?.let { ends[it.first().file.id]?.bucket(today) }
+                        if (section != null && previous != section) {
+                            Text(when (section) {
+                                Deadline.EXPIRED -> "Срок истёк"
+                                Deadline.SOON -> "Ближайшие 30 дней"
+                                else -> "Позже"
+                            }, Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.titleMedium)
+                        }
+                    }
+                    var expanded by remember(query, format, deadline, assetId) { mutableStateOf(query.isNotBlank()) }
                     Card(Modifier.fillMaxWidth()) {
                         for (hit in if (expanded) group else group.take(1)) {
                             val file = hit.file
@@ -268,6 +320,10 @@ fun Archive(db: dev.lifehub.storage.LifeDatabase, initialId: String?, initialQue
                             ) {
                                 Column(Modifier.fillMaxWidth()) {
                                     Text(file.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    ends[file.id]?.let { DeadlineLabel(it, today) }
+                                    val names = linked[file.id].orEmpty().mapNotNull { assetNames[it] }
+                                    if (names.isNotEmpty()) Text(names.joinToString(" · "), maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
                                     val date = DateFormat.getDateInstance().format(Date(file.createdAt))
                                     labels[file.id]?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                                     val newer = latest[file.seriesId]?.takeIf { it > file.version }
@@ -339,6 +395,12 @@ private fun ColumnScope.Viewer(
                 Image(
                     image.bitmap.asImageBitmap(), file.title,
                     Modifier.fillMaxSize().pointerInput(Unit) {
+                        detectTapGestures(onDoubleTap = { point ->
+                            val enlarge = zoom <= 1f
+                            zoom = if (enlarge) 2f else 1f
+                            offset = if (enlarge) Offset(size.width / 2f - point.x, size.height / 2f - point.y) else Offset.Zero
+                        })
+                    }.pointerInput(Unit) {
                         detectTransformGestures { _, pan, factor, _ ->
                             zoom = (zoom * factor).coerceIn(1f, 5f)
                             val horizontal = size.width * (zoom - 1f) / 2f
@@ -361,11 +423,7 @@ private fun ColumnScope.Viewer(
         } else CircularProgressIndicator()
     }
     if (file.mime == "application/pdf") {
-        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-            TextButton({ if (page > 0) page-- }, enabled = page > 0) { Text("Раньше") }
-            Text("${page + 1} / ${preview?.pageCount ?: "…"}")
-            TextButton({ if (page + 1 < (preview?.pageCount ?: 0)) page++ }, enabled = page + 1 < (preview?.pageCount ?: 0)) { Text("Дальше") }
-        }
+        PageControls(page, preview?.pageCount) { page = it }
     }
     OutlinedButton({ confirm = true }, Modifier.fillMaxWidth(), enabled = canImport) { Text("Добавить новую версию") }
     if (confirm) AlertDialog(

@@ -119,6 +119,31 @@ class HubModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun checkout(items: List<Entry>, amount: Long, title: String, failed: (String) -> Unit, done: () -> Unit) {
+        if (items.isEmpty()) return
+        commit(failed) { database ->
+            val expense = dev.lifehub.areas.AreaFact(
+                assetId = null, preset = "EXPENSE", title = title.trim(),
+                onDay = java.time.LocalDate.now().toEpochDay(), amount = amount, category = "Покупки"
+            )
+            database.withTransaction {
+                database.areas().save(expense)
+                val entries = database.entries()
+                for (item in items) {
+                    check(item.completed && item.kind == "SHOPPING" && entries.find(item.id) == item)
+                    if (item.expenseId != null) {
+                        database.openHelper.readableDatabase.query(
+                            "SELECT 1 FROM area_facts WHERE id=? AND deleted=0", arrayOf<Any>(item.expenseId)
+                        ).use { check(!it.moveToFirst()) }
+                    }
+                    check(entries.update(item.copy(expenseId = expense.id)) == 1)
+                }
+            }
+            done()
+            say("Чек добавлен в финансы · " + dev.lifehub.areas.rub(amount))
+        }
+    }
+
     fun change(before: Entry?, after: Entry?, undoable: Boolean = true, failed: (String) -> Unit = ::say, done: () -> Unit = {}) {
         val row = after ?: before ?: return
         commit(failed) { database ->

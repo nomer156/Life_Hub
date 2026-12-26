@@ -102,6 +102,7 @@ private fun Routes(model: HubModel) {
     var plannedAsset by remember { mutableStateOf<Asset?>(null) }
     var createDay by remember { mutableStateOf<LocalDate?>(null) }
     var history by remember { mutableStateOf(false) }
+    var board by remember { mutableStateOf<String?>(null) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         if (it) model.reschedule() else model.say("Записи сохранены. Уведомления отключены.")
     }
@@ -151,6 +152,7 @@ private fun Routes(model: HubModel) {
     }
     val list = data.orEmpty()
     val database = model.db ?: return
+    val products = remember(list) { list.filter { it.kind == "SHOPPING" } }
     val areas = database.areas()
     val assets by remember(areas) { areas.observeAssets() }.collectAsStateWithLifecycle(emptyList())
     val facts by remember(areas) { areas.observeFacts() }.collectAsStateWithLifecycle(emptyList())
@@ -201,7 +203,8 @@ private fun Routes(model: HubModel) {
         assetId = null
         factId = null
     }
-    fun toggle(row: Entry) = model.change(row, row.copy(completed = !row.completed, snoozeAt = null))
+    fun toggle(row: Entry) = model.change(row, row.copy(completed = !row.completed, snoozeAt = null,
+        buyerId = row.buyerId?.takeUnless { id -> people.any { it.id == id && it.archived } }))
     fun askPermission() {
         if (Build.VERSION.SDK_INT >= 33 &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -209,7 +212,33 @@ private fun Routes(model: HubModel) {
     }
     if (selected != null || createDay != null) {
         fun close() { selected = null; createDay = null; plannedAsset = null; editFailure = null }
-        EntryEditor(selected, createDay, { entry ->
+        val product = selected?.takeIf { it.kind == "SHOPPING" }
+        if (product != null) ProductEditor(product, people,
+            list.mapNotNull { it.shoppingList.takeIf(String::isNotBlank) }.distinct(),
+            facts.find { it.id == product.expenseId }, busy, editFailure, ::close,
+            save = { result ->
+                model.change(product, result, failed = { editFailure = it }, done = {
+                    if (board != null && result != null) board = result.shoppingList
+                    close()
+                })
+            },
+            repeat = { next ->
+                model.change(null, next, failed = { editFailure = it }, done = {
+                    close()
+                    destination = "home"
+                    board = next.shoppingList
+                    history = false
+                    query = ""
+                })
+            },
+            openReceipt = { id ->
+                close()
+                fromHistory = destination == "timeline"
+                assetId = "finance"
+                factId = id
+                destination = "areas"
+            })
+        else EntryEditor(selected, createDay, { entry ->
             editFailure = null
             model.change(selected, entry, failed = { editFailure = it }, done = {
                 close()
@@ -244,16 +273,23 @@ private fun Routes(model: HubModel) {
             }
         }, onBack = ::back); return }
         "settings" -> { Settings(database, ::back, model::afterRestore); return }
-        "family" -> { dev.lifehub.family.FamilyScreen(database, ::back, targetChore); return }
+        "family" -> { dev.lifehub.family.FamilyScreen(database, ::back, targetChore, products, ::toggle); return }
         "calendar" -> { Planner(list, { selected = it }, { createDay = it }, ::toggle, ::back, dates, ::openDate, database); return }
     }
-    val visible = remember(list, query, history, today) {
-        list.filter { if (query.isBlank()) it.completed == history else it.title.contains(query.trim(), true) }
+    val shoppingFirst = !history && !searching && draft.mode == "SHOPPING"
+    val names = remember(people) { people.associate { it.id to it.name } }
+    val expenses = remember(facts) { facts.filter { it.preset == "EXPENSE" }.mapTo(hashSetOf()) { it.id } }
+    val visible = remember(list, query, history, today, board, shoppingFirst, names) {
+        list.filter {
+            if (query.isBlank()) it.completed == history &&
+                (!shoppingFirst || board == null || it.kind != "SHOPPING" || it.shoppingList == board)
+            else it.title.contains(query.trim(), true) || it.shoppingList.contains(query.trim(), true) ||
+                names[it.buyerId]?.contains(query.trim(), true) == true
+        }
             .sortedBy { row -> row.snoozeAt ?: row.dueAt ?: row.calendarDate(ZoneId.systemDefault())
                 ?.atStartOfDay(ZoneId.systemDefault())?.toInstant()?.toEpochMilli() ?: Long.MAX_VALUE }
     }
     var expanded by rememberSaveable { mutableStateOf(false) }
-    val shoppingFirst = !history && !searching && draft.mode == "SHOPPING"
     val groups = remember(visible, now, history, searching, shoppingFirst) {
         val grouped = visible.groupBy { row ->
             val at = row.snoozeAt ?: row.dueAt
@@ -303,7 +339,8 @@ private fun Routes(model: HubModel) {
             }
             if (query.isBlank() && !history) item {
                 Capture(draft, busy, model::changeDraft) { entries, source ->
-                    model.capture(entries, source) {
+                    val assigned = if (source.mode == "SHOPPING") entries.map { it.copy(shoppingList = board.orEmpty()) } else entries
+                    model.capture(assigned, source) {
                         if (entries.any { it.kind == "REMINDER" }) askPermission()
                     }
                 }
@@ -317,6 +354,9 @@ private fun Routes(model: HubModel) {
                         Text(if (history) "К планам" else "Выполнено · ${list.count { it.completed }}")
                     }
                 }
+            }
+            if (shoppingFirst) item {
+                ShoppingBoard(products, board, { board = it }, expenses, busy, model) { selected = it }
             }
             if (!searching && !history && draft.mode != "SHOPPING") {
                 val nearby = dates.filter { it.date <= today.plusDays(30) }
@@ -356,6 +396,7 @@ private fun Routes(model: HubModel) {
             if (!waitingForIndex && visible.isEmpty() && matches.isEmpty() && foundAssets.isEmpty() && foundFacts.isEmpty() && (history || shoppingFirst || dates.none { it.date <= today.plusDays(30) } || searching)) item {
                 Text(when { query.isNotBlank() -> "Совпадений нет"
                     history -> "Здесь появятся завершённые дела"
+                    shoppingFirst -> "Список пуст. Введите товары через запятую."
                     else -> "Пока дел нет. Добавьте первое в строке выше." }, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             for ((section, group) in groups) {
@@ -373,7 +414,7 @@ private fun Routes(model: HubModel) {
                 }
                 if (late && !expanded) continue
                 if (section == "Покупки") {
-                    shoppingNotes(group, busy, { selected = it }, ::toggle)
+                    shoppingNotes(group, names, busy, { selected = it }, ::toggle)
                     continue
                 }
                 items(group, key = { it.id }) { row ->

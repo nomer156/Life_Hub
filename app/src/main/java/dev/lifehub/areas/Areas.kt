@@ -167,6 +167,7 @@ fun Areas(
                         else -> "Вызов мастера"
                     })
                 }
+                ObjectOverview(asset, rows, deltas, fuel) { edit = it }
                 documents(asset.id)
             }
             if (finance) item {
@@ -180,6 +181,7 @@ fun Areas(
                 Text("Доходы  " + rub(income) + "\nРасходы  " + rub(expenses))
                 Text("Итого  " + rub(income - expenses), style = MaterialTheme.typography.titleLarge)
                 Text("Включены расходы по всем объектам", style = MaterialTheme.typography.bodySmall)
+                SpendingOverview(month, rows, facts)
                 FinancePanel(plans, facts, month, busy, error, { error = null },
                     { plan, done -> persist { dao.savePlan(plan); done() } },
                     { plan, day, done -> persist { check(dao.pay(plan, day)); done() } })

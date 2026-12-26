@@ -12,7 +12,7 @@ import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 
 @Database(entities = [Entry::class, dev.lifehub.areas.Asset::class, dev.lifehub.areas.AreaFact::class, DocumentDetails::class, CaptureDraft::class, RestoreReceipt::class,
     dev.lifehub.areas.MoneyPlan::class, dev.lifehub.areas.HomeOption::class, WorkSchedule::class, DayOverride::class,
-    FamilyMember::class, Chore::class, Redemption::class], version = 8, exportSchema = true)
+    FamilyMember::class, Chore::class, Redemption::class], version = 9, exportSchema = true)
 abstract class LifeDatabase : RoomDatabase(), java.io.Closeable {
     override fun close() = super.close()
     abstract fun entries(): EntryDao
@@ -23,6 +23,18 @@ abstract class LifeDatabase : RoomDatabase(), java.io.Closeable {
     abstract fun documents(): DocumentDao
 
     companion object {
+        private val migration8To9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE work_schedule ADD COLUMN times TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE family_members ADD COLUMN goal TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE family_members ADD COLUMN goalPrice INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE entries ADD COLUMN shoppingList TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE entries ADD COLUMN quantity TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE entries ADD COLUMN estimate INTEGER")
+                db.execSQL("ALTER TABLE entries ADD COLUMN buyerId TEXT")
+                db.execSQL("ALTER TABLE entries ADD COLUMN expenseId TEXT")
+            }
+        }
         private val migration7To8 = object : Migration(7, 8) {
             override fun migrate(db: SupportSQLiteDatabase) = createHousehold(db)
         }
@@ -76,7 +88,7 @@ abstract class LifeDatabase : RoomDatabase(), java.io.Closeable {
             try {
                 val database = Room.databaseBuilder(app, LifeDatabase::class.java, vault.database.path)
                     .openHelperFactory(CipherFactory(password))
-                    .addMigrations(migration1To2, migration2To3, migration3To4, migration4To5, migration5To6, migration6To7, migration7To8)
+                    .addMigrations(migration1To2, migration2To3, migration3To4, migration4To5, migration5To6, migration6To7, migration7To8, migration8To9)
                     .enableMultiInstanceInvalidation()
                     .build()
                 try {

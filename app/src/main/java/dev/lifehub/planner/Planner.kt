@@ -63,7 +63,12 @@ fun Planner(
     val rule = schedule ?: weekdaySchedule(today)
     val edits = remember(exceptions) { exceptions.associateBy { it.day } }
     val month = YearMonth.from(date)
-    val days = remember(month, rule, edits) { shiftMonth(month, rule, edits) }
+    val shiftsByDate = remember(rule, edits) { ShiftCalendar(rule, edits) }
+    val days = remember(month, shiftsByDate) { shiftsByDate.month(month) }
+    val workTime = remember(days, shiftsByDate) {
+        plannedTime(days, shiftsByDate.day(month.atDay(1).minusDays(1)).window)
+    }
+    val next = remember(now, shiftsByDate) { shiftsByDate.nearby(now) }
     val shifts = days.values.count { it.working }
     var options by remember { mutableStateOf(false) }
     var editDay by remember { mutableStateOf(false) }
@@ -91,8 +96,17 @@ fun Planner(
                     Column(Modifier.weight(1f)) {
                         Text("График · " + rule.summary(), fontWeight = FontWeight.SemiBold)
                         Text("Смен за месяц · $shifts   Отдых · ${days.size - shifts}", style = MaterialTheme.typography.bodySmall)
+                        workTime?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                     }
                     Text("Настроить", style = MaterialTheme.typography.labelLarge)
+                }
+            }
+        }
+        if (next != null) item {
+            OutlinedCard(onClick = { epoch = next.day.toEpochDay() }, modifier = Modifier.fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(next.text, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    Text("›", fontSize = 20.sp, color = pine)
                 }
             }
         }
@@ -113,7 +127,10 @@ fun Planner(
                 contentColor = if (state.holiday != null) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface) {
                 Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(state.label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    val carry = shiftsByDate.day(date.minusDays(1)).window?.takeIf { it.afterMidnight > 0 }
+                    val label = if (carry != null) state.label + "\nПредыдущая смена до " + carry.end.format(clockLabel)
+                        else state.label
+                    Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                     Text("Изменить день", style = MaterialTheme.typography.labelLarge)
                 }
             }

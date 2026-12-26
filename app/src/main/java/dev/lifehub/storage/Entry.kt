@@ -23,6 +23,11 @@ data class Entry(
     val day: String? = null,
     val snoozeAt: Long? = null,
     val assetId: String? = null,
+    @androidx.room.ColumnInfo(defaultValue = "''") val shoppingList: String = "",
+    @androidx.room.ColumnInfo(defaultValue = "''") val quantity: String = "",
+    val estimate: Long? = null,
+    val buyerId: String? = null,
+    val expenseId: String? = null,
 )
 
 /** A draft is never a task and never triggers effects or notifications. */

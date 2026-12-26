@@ -18,11 +18,17 @@ internal fun validateRow(table: String, data: Array<Any?>, files: Map<String, St
             require(number(0) == 1L && dev.lifehub.storage.validDay(number(1)))
             require(text(2).length in 1..366 && text(2).all { it == '0' || it == '1' })
             flag(3)
+            if (data.size == 5) require(dev.lifehub.planner.validShiftTimes(text(2), text(4)))
         }
         "day_overrides" -> {
             require(dev.lifehub.storage.validDay(number(0)) && text(1) in setOf("WORK", "OFF", "HOLIDAY"))
         }
-        "family_members" -> { validText(1, 40); flag(2) }
+        "family_members" -> {
+            validText(1, 40)
+            flag(2)
+            if (data.size == 5) require((text(3).isEmpty() && number(4) == 0L) ||
+                (text(3).isNotBlank() && text(3).length <= 150 && number(4) in 1..100000L))
+        }
         "chores" -> {
             id(1)
             validText(2, 150)
@@ -47,7 +53,15 @@ internal fun validateRow(table: String, data: Array<Any?>, files: Map<String, St
             MoneyPlan(text(0),text(1),number(2),number(3),number(4).toInt(),text(5),number(6) == 1L).checkValues()
         }
         "entries" -> {
-            if (data.size == 9 && data[8] != null) id(8)
+            if (data.size >= 9 && data[8] != null) id(8)
+            if (data.size == 14) {
+                require(text(9).length <= 40 && text(10).length <= 40)
+                if (data[11] != null) require(number(11) in 1..999_999_999_999L)
+                if (data[12] != null) id(12)
+                if (data[13] != null) id(13)
+                if (text(2) != "SHOPPING") require(text(9).isEmpty() && text(10).isEmpty() &&
+                    data[11] == null && data[12] == null && data[13] == null)
+            }
             require(text(1).isNotBlank() && text(1).length <= 600)
             require(text(2) in setOf("TASK", "REMINDER", "SHOPPING", "EVENT", "EVENT_ALERT"))
             number(3)

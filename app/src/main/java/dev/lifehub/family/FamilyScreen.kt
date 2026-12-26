@@ -26,10 +26,10 @@ import java.util.Locale
 
 private val calendar = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.forLanguageTag("ru"))
 private fun stamp(epoch: Long) = Instant.ofEpochMilli(epoch).atZone(ZoneId.systemDefault()).format(calendar)
-private enum class Panel(val label: String) { TASKS("Поручения"), DONE("Готово"), REWARDS("Призы") }
+private enum class Panel(val label: String) { TASKS("Поручения"), REWARDS("Призы"), SHOP("Покупки"), DONE("Готово") }
 
 @Composable
-internal fun FamilyScreen(db: LifeDatabase, onBack: () -> Unit, initialChore: String? = null) {
+internal fun FamilyScreen(db: LifeDatabase, onBack: () -> Unit, initialChore: String?, products: List<Entry>, toggleProduct: (Entry) -> Unit) {
     val dao = remember(db) { db.household() }
     val people by remember(dao) { dao.members() }.collectAsStateWithLifecycle(emptyList())
     val tasks by remember(dao) { dao.chores() }.collectAsStateWithLifecycle(emptyList())
@@ -55,6 +55,8 @@ internal fun FamilyScreen(db: LifeDatabase, onBack: () -> Unit, initialChore: St
     }
     val members = people.filter { it.archived == archived }.sortedBy { it.name.lowercase() }
     val member = members.find { it.id == selected } ?: members.firstOrNull()
+    val shopping = remember(member, products) { products.filter { it.buyerId == member?.id && !it.completed } }
+    var claim by remember(member) { mutableStateOf(false) }
     val personal = remember(member, tasks) { tasks.filter { it.memberId == member?.id } }
     val pending = remember(personal) {
         personal.filter { it.finished == null }.sortedWith(compareBy<Chore> { it.dueDay ?: Long.MAX_VALUE }.thenByDescending { it.created })
@@ -82,6 +84,16 @@ internal fun FamilyScreen(db: LifeDatabase, onBack: () -> Unit, initialChore: St
         }
     }
     val stale = "Поручение изменилось. Откройте его заново."
+    if (claim && member != null) AlertDialog({ claim = false }, title = { Text("Выдать приз?") },
+        text = { Text(member.goal + " · " + member.goalPrice + " монет. Опыт и уровень сохранятся.") },
+        confirmButton = { Button({
+            claim = false
+            save("Цель достигнута!", "Проверьте баланс и актуальность цели.") {
+                dao.claimGoal(member)
+                panel = Panel.REWARDS
+            }
+        }, enabled = !busy) { Text("Выдать") } },
+        dismissButton = { TextButton({ claim = false }) { Text("Отмена") } })
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -116,6 +128,20 @@ internal fun FamilyScreen(db: LifeDatabase, onBack: () -> Unit, initialChore: St
                         }, { Text(person.name) }, enabled = !busy)
                     }
                     Profile(member, xp, coins, pending.size, finished.size, { memberForm = member }, busy)
+                    if (member.goalPrice > 0 && !archived) {
+                        Spacer(Modifier.height(8.dp))
+                        Surface(onClick = { memberForm = member }, shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer) {
+                            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(member.goal, fontWeight = FontWeight.Bold)
+                                LinearProgressIndicator(progress = { (coins.toFloat() / member.goalPrice).coerceIn(0f,1f) },
+                                    modifier = Modifier.fillMaxWidth())
+                                if (coins >= member.goalPrice) Button({ claim = true }, enabled = !busy) {
+                                    Text("Получить за ${member.goalPrice} мон.")
+                                } else Text("До цели · ${member.goalPrice - coins} из ${member.goalPrice} мон.")
+                            }
+                        }
+                    }
                 }
                 if (!archived) item {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -134,11 +160,23 @@ internal fun FamilyScreen(db: LifeDatabase, onBack: () -> Unit, initialChore: St
                     val hint = when (panel) {
                         Panel.TASKS -> if (pending.isEmpty()) "Открытых поручений нет." else null
                         Panel.DONE -> if (finished.isEmpty()) "Завершённые поручения появятся здесь." else null
+                        Panel.SHOP -> if (shopping.isEmpty()) "Выберите покупателя в карточке товара на главной."
+                            else "Нажмите на товар, чтобы отметить покупку. Расход вносится по чеку отдельно."
                         Panel.REWARDS -> "Выдайте согласованный приз, например выбор фильма. Потраченные монеты не снижают уровень."
                     }
                     hint?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
-                if (panel == Panel.REWARDS) {
+                if (panel == Panel.SHOP) {
+                    items(shopping, key = { "shop-" + it.id }) { row ->
+                        OutlinedCard(onClick = { toggleProduct(row) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(false, null)
+                                Text(listOf(row.title, row.quantity, row.shoppingList).filter(String::isNotBlank).joinToString(" · "),
+                                    Modifier.padding(start = 12.dp))
+                            }
+                        }
+                    }
+                } else if (panel == Panel.REWARDS) {
                     items(spent, key = { it.id }) { row ->
                         Surface(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
                             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
