@@ -11,16 +11,21 @@ import net.zetetic.database.sqlcipher.SQLiteDatabase
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 
 @Database(entities = [Entry::class, dev.lifehub.areas.Asset::class, dev.lifehub.areas.AreaFact::class, DocumentDetails::class, CaptureDraft::class, RestoreReceipt::class,
-    dev.lifehub.areas.MoneyPlan::class, dev.lifehub.areas.HomeOption::class], version = 7, exportSchema = true)
+    dev.lifehub.areas.MoneyPlan::class, dev.lifehub.areas.HomeOption::class, WorkSchedule::class, DayOverride::class,
+    FamilyMember::class, Chore::class, Redemption::class], version = 8, exportSchema = true)
 abstract class LifeDatabase : RoomDatabase(), java.io.Closeable {
     override fun close() = super.close()
     abstract fun entries(): EntryDao
+    abstract fun household(): HouseholdDao
 
     abstract fun areas(): dev.lifehub.areas.AreaDao
 
     abstract fun documents(): DocumentDao
 
     companion object {
+        private val migration7To8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) = createHousehold(db)
+        }
         private val migration6To7 = object : Migration(6, 7) {
             override fun migrate(db: SupportSQLiteDatabase) = dev.lifehub.areas.addPlansAndTracking(db)
         }
@@ -71,7 +76,7 @@ abstract class LifeDatabase : RoomDatabase(), java.io.Closeable {
             try {
                 val database = Room.databaseBuilder(app, LifeDatabase::class.java, vault.database.path)
                     .openHelperFactory(CipherFactory(password))
-                    .addMigrations(migration1To2, migration2To3, migration3To4, migration4To5, migration5To6, migration6To7)
+                    .addMigrations(migration1To2, migration2To3, migration3To4, migration4To5, migration5To6, migration6To7, migration7To8)
                     .enableMultiInstanceInvalidation()
                     .build()
                 try {

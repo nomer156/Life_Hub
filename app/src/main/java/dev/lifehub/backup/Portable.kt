@@ -19,18 +19,26 @@ internal class NonEmptyDestination : IllegalStateException()
 /** Logical snapshot. Never transfer Android Keystore keys, notifications or derived indexes. */
 internal object Portable {
     private const val OLD_MAGIC = 0x4c484204
-    private const val MAGIC = 0x4c484207 // LHB v7, also reads v6 and alpha02 copies
+    private const val V7 = 0x4c484207
+    private const val MAGIC = 0x4c484208
     private const val LIMIT = 12 * 1024 * 1024
     private fun tables(format: Int) = linkedMapOf(
-        "entries" to ("id,title,kind,createdAt,dueAt,completed,day,snoozeAt" + if (format >= MAGIC) ",assetId" else ""),
+        "entries" to ("id,title,kind,createdAt,dueAt,completed,day,snoozeAt" + if (format >= V7) ",assetId" else ""),
         "document_details" to if (format == OLD_MAGIC) "versionId,seriesId,startDay,endDay,links" else "versionId,seriesId,startDay,endDay,links,preferred,archived",
         "area_assets" to "id,title,kind,archived",
         "area_facts" to ("id,assetId,preset,title,onDay,amount,reading,months,distance,created,revision,deleted" +
-            if (format >= MAGIC) ",category,track,expiry,odometer,fullTank,planId,occurrence" else "")
+            if (format >= V7) ",category,track,expiry,odometer,fullTank,planId,occurrence" else "")
     ).apply {
-        if (format >= MAGIC) {
+        if (format >= V7) {
             put("money_plans", "id,title,amount,anchor,interval,category,active")
             put("home_options", "section,position")
+        }
+        if (format >= MAGIC) {
+            put("work_schedule", "id,anchor,pattern,holidays")
+            put("day_overrides", "day,status")
+            put("family_members", "id,name,archived")
+            put("chores", "id,memberId,title,points,dueDay,created,finished")
+            put("redemptions", "id,memberId,title,price,created")
         }
     }
 
@@ -129,7 +137,7 @@ internal object Portable {
         withContext(Dispatchers.IO) {
             val input = DataInputStream(source)
             val format = input.readInt()
-            require(format == MAGIC || format == OLD_MAGIC || format == 0x4c484206)
+            require(format == MAGIC || format == V7 || format == OLD_MAGIC || format == 0x4c484206)
             val versions = mutableMapOf<String, String>()
             val records = Records(key(password, ByteArray(32).also { input.readFully(it) }), format)
             val raw = records.read(input)
@@ -180,6 +188,12 @@ internal object Portable {
                             "SELECT 1 FROM entries WHERE assetId IS NOT NULL AND assetId NOT IN (SELECT id FROM area_assets)",
                             "SELECT 1 FROM area_facts WHERE planId IS NOT NULL AND planId NOT IN (SELECT id FROM money_plans)"
                         )) sql.query(query).use { check(!it.moveToFirst()) }
+                        sql.query("""SELECT memberId FROM (
+                            SELECT memberId, points AS delta FROM chores WHERE finished IS NOT NULL
+                            UNION ALL SELECT memberId, -price FROM redemptions
+                        ) GROUP BY memberId HAVING SUM(delta) < 0 LIMIT 1""").use { require(!it.moveToFirst()) }
+                        sql.query("""SELECT 1 FROM chores c JOIN family_members f ON c.memberId=f.id
+                            WHERE c.finished IS NULL AND f.archived=1 LIMIT 1""").use { require(!it.moveToFirst()) }
                         sql.execSQL("INSERT INTO restore_receipt VALUES (?, ?)", arrayOf<Any>(token, count))
                     })
                 })

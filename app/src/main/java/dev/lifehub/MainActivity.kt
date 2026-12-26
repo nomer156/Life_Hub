@@ -168,10 +168,26 @@ private fun Routes(model: HubModel) {
             listOf(row.title, row.category, row.track, Tool.valueOf(row.preset).label).any { it.contains(query.trim(), true) }
         }
     }
-    val dates = remember(assets, facts, details, library, today, plans) {
-        upcomingDates(assets, facts, plans, details, library, today)
+    val household = remember(database) { database.household() }
+    val people by remember(household) { household.members() }.collectAsStateWithLifecycle(emptyList())
+    val chores by remember(household) { household.chores() }.collectAsStateWithLifecycle(emptyList())
+    var targetChore by rememberSaveable { mutableStateOf<String?>(null) }
+    val dates = remember(assets, facts, details, library, today, plans, people, chores) {
+        val members = people.associateBy { it.id }
+        val family = chores.mapNotNull { task ->
+            val owner = members[task.memberId] ?: return@mapNotNull null
+            val day = task.dueDay ?: return@mapNotNull null
+            if (task.finished != null || owner.archived) return@mapNotNull null
+            Due("family-" + task.id, LocalDate.ofEpochDay(day), owner.name + " · " + task.title)
+        }
+        (upcomingDates(assets, facts, plans, details, library, today) + family).sortedBy { it.date }
     }
     fun openDate(due: Due) {
+        if (due.id.startsWith("family-")) {
+            targetChore = due.id.removePrefix("family-")
+            destination = "family"
+            return
+        }
         if (due.document != null) { documentId = due.document; archive = true }
         else { assetId = due.asset; destination = "areas" }
     }
@@ -181,6 +197,7 @@ private fun Routes(model: HubModel) {
     fun back() {
         destination = if (fromHistory) "timeline" else "home"
         fromHistory = false
+        targetChore = null
         assetId = null
         factId = null
     }
@@ -227,7 +244,8 @@ private fun Routes(model: HubModel) {
             }
         }, onBack = ::back); return }
         "settings" -> { Settings(database, ::back, model::afterRestore); return }
-        "calendar" -> { Planner(list, { selected = it }, { createDay = it }, ::toggle, ::back, dates, ::openDate); return }
+        "family" -> { dev.lifehub.family.FamilyScreen(database, ::back, targetChore); return }
+        "calendar" -> { Planner(list, { selected = it }, { createDay = it }, ::toggle, ::back, dates, ::openDate, database); return }
     }
     val visible = remember(list, query, history, today) {
         list.filter { if (query.isBlank()) it.completed == history else it.title.contains(query.trim(), true) }
@@ -354,6 +372,10 @@ private fun Routes(model: HubModel) {
                     Text("$section · ${group.size}", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                 }
                 if (late && !expanded) continue
+                if (section == "Покупки") {
+                    shoppingNotes(group, busy, { selected = it }, ::toggle)
+                    continue
+                }
                 items(group, key = { it.id }) { row ->
                     Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface) {
                         Row(Modifier.fillMaxWidth().clickable { selected = row }.padding(vertical = 7.dp),
@@ -390,10 +412,10 @@ private fun Routes(model: HubModel) {
         }
         NavigationBar(containerColor = MaterialTheme.colorScheme.surface, windowInsets = WindowInsets(0)) {
             listOf(Triple("home", "Сегодня", R.drawable.ic_today), Triple("calendar", "Календарь", R.drawable.ic_calendar),
-                Triple("areas", "Области", R.drawable.ic_home), Triple("settings", "Настройки", R.drawable.ic_settings))
+                Triple("family", "Семья", R.drawable.ic_family), Triple("areas", "Области", R.drawable.ic_home), Triple("settings", "Настройки", R.drawable.ic_settings))
                 .forEach { (route, label, icon) ->
                     NavigationBarItem(selected = route == "home", onClick = { destination = route; query = ""; history = false },
-                        icon = { Icon(painterResource(icon), null) }, label = { Text(label, maxLines = 1, fontSize = 11.sp) })
+                        icon = { Icon(painterResource(icon), null) }, label = { Text(label, maxLines = 1, fontSize = 10.sp, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) })
                 }
         }
         }

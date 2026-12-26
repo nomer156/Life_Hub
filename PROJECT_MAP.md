@@ -70,3 +70,6 @@ History.kt формирует историю из записей, фактов �
 
 ## 27.12.2026 · Главная и быстрый ввод · 1.0.0-beta.2
 MainActivity.kt — группы сроков и перенос. Capture.kt — подсказки и редактирование списка. History.kt — порядок фильтров. README и BETA_REPORT обновлены.
+
+## 27.12.2026 · График, стикеры и семья · 1.0.0-beta.3
+planner/WorkCalendar и RussianHolidays, WORK_CALENDAR.md, ShoppingNotes.kt, family/FamilyScreen и FamilyForms, storage/Household, схема 8 и ic_family.xml. FAMILY_PLUS.md описывает границу локальных профилей.
