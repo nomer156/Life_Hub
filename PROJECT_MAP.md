@@ -61,3 +61,9 @@ Theme.kt, Capture.kt, HubModel.kt, MainActivity.kt. Room 5 хранит черн
 
 ## 17.12.2026 23:35 · Архив и перенос
 domain/VersionPolicy, archive/VersionLabels, storage/RecoveryTest, backup/Validate. Копии содержат активный архив без корзины, системных ключей и черновика. Подключены зависимости UI-тестов.
+
+## 27.12.2026 · Кандидат 1.0.0-beta.1
+areas/Finance, MoneyPlan, Tiles и AreaStart, planner/Due, archive/Matches, схема 7, ui/NavigationTest и WorkflowTest, storage/SearchBudgetTest. tools/Stage-Phone.ps1 проверяет подпись и версию перед заменой APK.
+
+## 27.12.2026 · Android 17 · 1.0.0-beta.1
+History.kt формирует историю из записей, фактов и файлов. BETA_REPORT.md описывает результат, ограничения и настройку SDK. README.md содержит ссылку на LifeHub.apk.

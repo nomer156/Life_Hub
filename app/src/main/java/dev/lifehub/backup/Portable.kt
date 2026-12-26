@@ -14,17 +14,25 @@ import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+internal class NonEmptyDestination : IllegalStateException()
+
 /** Logical snapshot. Never transfer Android Keystore keys, notifications or derived indexes. */
 internal object Portable {
     private const val OLD_MAGIC = 0x4c484204
-    private const val MAGIC = 0x4c484206 // LHB v6, also reads alpha02 copies
+    private const val MAGIC = 0x4c484207 // LHB v7, also reads v6 and alpha02 copies
     private const val LIMIT = 12 * 1024 * 1024
     private fun tables(format: Int) = linkedMapOf(
-        "entries" to "id,title,kind,createdAt,dueAt,completed,day,snoozeAt",
+        "entries" to ("id,title,kind,createdAt,dueAt,completed,day,snoozeAt" + if (format >= MAGIC) ",assetId" else ""),
         "document_details" to if (format == OLD_MAGIC) "versionId,seriesId,startDay,endDay,links" else "versionId,seriesId,startDay,endDay,links,preferred,archived",
         "area_assets" to "id,title,kind,archived",
-        "area_facts" to "id,assetId,preset,title,onDay,amount,reading,months,distance,created,revision,deleted"
-    )
+        "area_facts" to ("id,assetId,preset,title,onDay,amount,reading,months,distance,created,revision,deleted" +
+            if (format >= MAGIC) ",category,track,expiry,odometer,fullTank,planId,occurrence" else "")
+    ).apply {
+        if (format >= MAGIC) {
+            put("money_plans", "id,title,amount,anchor,interval,category,active")
+            put("home_options", "section,position")
+        }
+    }
 
     private fun key(password: String, salt: ByteArray): SecretKeySpec {
         require(password.length in 12..256)
@@ -77,7 +85,8 @@ internal object Portable {
                 writeInt(files.size)
                 db.runInTransaction(Runnable {
                     for ((table, columns) in tables(MAGIC)) {
-                        db.openHelper.readableDatabase.query("SELECT $columns FROM $table").use { rows ->
+                        val filter = if (table == "area_facts") " WHERE deleted = 0" else ""
+                        db.openHelper.readableDatabase.query("SELECT $columns FROM $table$filter").use { rows ->
                             require(rows.count <= 100000)
                             val filtered = table == "document_details"
                             if (filtered) {
@@ -120,7 +129,7 @@ internal object Portable {
         withContext(Dispatchers.IO) {
             val input = DataInputStream(source)
             val format = input.readInt()
-            require(format == MAGIC || format == OLD_MAGIC)
+            require(format == MAGIC || format == OLD_MAGIC || format == 0x4c484206)
             val versions = mutableMapOf<String, String>()
             val records = Records(key(password, ByteArray(32).also { input.readFully(it) }), format)
             val raw = records.read(input)
@@ -140,8 +149,14 @@ internal object Portable {
                 }, commitDatabase = { token ->
                     db.runInTransaction(Runnable {
                         val sql = db.openHelper.writableDatabase
+                        // A v4/v6 file does not describe the user's new plans or pinned sections.
+                        // Always check the destination schema before inserting even one row.
+                        for (table in tables(MAGIC).keys) {
+                            sql.query("SELECT 1 FROM $table LIMIT 1").use {
+                                if (it.moveToFirst()) throw NonEmptyDestination()
+                            }
+                        }
                         for ((table, columns) in tables(format)) {
-                            sql.query("SELECT 1 FROM $table LIMIT 1").use { check(!it.moveToFirst()) }
                             val width = columns.split(',').size
                             val placeholders = List(width) { "?" }.joinToString()
                             val n = header.readInt()
@@ -156,10 +171,15 @@ internal object Portable {
                                     }
                                 }
                                 validateRow(table, args, versions)
+                                if (table == "area_facts" && args[11] == 1L) return@repeat
                                 sql.execSQL("INSERT INTO $table ($columns) VALUES ($placeholders)", args)
                             }
                         }
                         require(header.read() == -1)
+                        for (query in listOf(
+                            "SELECT 1 FROM entries WHERE assetId IS NOT NULL AND assetId NOT IN (SELECT id FROM area_assets)",
+                            "SELECT 1 FROM area_facts WHERE planId IS NOT NULL AND planId NOT IN (SELECT id FROM money_plans)"
+                        )) sql.query(query).use { check(!it.moveToFirst()) }
                         sql.execSQL("INSERT INTO restore_receipt VALUES (?, ?)", arrayOf<Any>(token, count))
                     })
                 })

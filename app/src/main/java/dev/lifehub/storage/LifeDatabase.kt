@@ -10,7 +10,8 @@ import androidx.sqlite.db.SupportSQLiteOpenHelper
 import net.zetetic.database.sqlcipher.SQLiteDatabase
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 
-@Database(entities = [Entry::class, dev.lifehub.areas.Asset::class, dev.lifehub.areas.AreaFact::class, DocumentDetails::class, CaptureDraft::class, RestoreReceipt::class], version = 6, exportSchema = true)
+@Database(entities = [Entry::class, dev.lifehub.areas.Asset::class, dev.lifehub.areas.AreaFact::class, DocumentDetails::class, CaptureDraft::class, RestoreReceipt::class,
+    dev.lifehub.areas.MoneyPlan::class, dev.lifehub.areas.HomeOption::class], version = 7, exportSchema = true)
 abstract class LifeDatabase : RoomDatabase(), java.io.Closeable {
     override fun close() = super.close()
     abstract fun entries(): EntryDao
@@ -20,6 +21,9 @@ abstract class LifeDatabase : RoomDatabase(), java.io.Closeable {
     abstract fun documents(): DocumentDao
 
     companion object {
+        private val migration6To7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) = dev.lifehub.areas.addPlansAndTracking(db)
+        }
         private val migration5To6 = object : Migration(5, 6) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("CREATE TABLE restore_receipt (token TEXT NOT NULL PRIMARY KEY, fileCount INTEGER NOT NULL)")
@@ -67,7 +71,7 @@ abstract class LifeDatabase : RoomDatabase(), java.io.Closeable {
             try {
                 val database = Room.databaseBuilder(app, LifeDatabase::class.java, vault.database.path)
                     .openHelperFactory(CipherFactory(password))
-                    .addMigrations(migration1To2, migration2To3, migration3To4, migration4To5, migration5To6)
+                    .addMigrations(migration1To2, migration2To3, migration3To4, migration4To5, migration5To6, migration6To7)
                     .enableMultiInstanceInvalidation()
                     .build()
                 try {

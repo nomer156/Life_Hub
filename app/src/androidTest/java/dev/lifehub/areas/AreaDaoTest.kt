@@ -23,6 +23,23 @@ class AreaDaoTest {
         try {
             LifeDatabase.openNamed(app, name).use { db ->
                 val dao = db.areas()
+                val subscription = MoneyPlan(title = "Test", amount = 1550, anchor = LocalDate.now().toEpochDay(), interval = 1)
+                dao.savePlan(subscription)
+                assertTrue(dao.pay(subscription, subscription.anchor))
+                assertFalse(dao.pay(subscription, subscription.anchor))
+                val payment = dao.observeFacts().first().single { it.planId == subscription.id }
+                assertEquals(1550L, payment.amount)
+                assertTrue(runCatching { dao.savePlan(subscription.copy(interval = 3)) }.isFailure)
+                dao.save(payment.copy(deleted = true, revision = 2))
+                // Removing a payment reopens only that occurrence. A repeated tap still has no effect.
+                assertTrue(dao.pay(subscription, subscription.anchor))
+                assertFalse(dao.pay(subscription, subscription.anchor))
+                val paidAgain = dao.observeFacts().first().single()
+                assertNotEquals(payment.id, paidAgain.id)
+                assertEquals(payment.occurrence, paidAgain.occurrence)
+                dao.save(paidAgain.copy(deleted = true, revision = 2))
+                dao.setHome(listOf(Section.MONEY, Section.HOME, Section.MONEY))
+                assertEquals(listOf("MONEY", "HOME"), dao.home().first().map { it.section })
                 val car = Asset(title = "Test", kind = "CAR")
                 dao.add(car)
                 val oil = AreaFact(assetId = car.id, preset = "OIL", title = "test",
@@ -39,6 +56,20 @@ class AreaDaoTest {
                 dao.save(changed.single().copy(revision = 3, deleted = true))
                 assertTrue(runCatching { dao.save(oil) }.isFailure)
                 assertTrue(dao.observeFacts().first().isEmpty())
+                val flat = Asset(title = "Test", kind = "FLAT")
+                dao.add(flat)
+                val meter = AreaFact(assetId = flat.id, preset = "COLD", title = "Water",
+                    onDay = LocalDate.now().minusDays(1).toEpochDay(), reading = 5000, track = "Кухня")
+                dao.save(meter)
+                val next = meter.copy(id = UUID.randomUUID().toString(), onDay = meter.onDay + 1,
+                    reading = 4900, track = "кухня")
+                assertTrue(runCatching { dao.save(next) }.isFailure)
+                assertEquals(listOf(meter), dao.observeFacts().first())
+                dao.save(next.copy(reading = 5500))
+                assertEquals(mapOf(next.id to 500L), consumption(dao.observeFacts().first()))
+                dao.change(flat.copy(archived = true))
+                assertTrue(runCatching { dao.save(next.copy(reading = 5600, revision = 2)) }.isFailure)
+                assertEquals(mapOf(next.id to 500L), consumption(dao.observeFacts().first()))
             }
         } finally {
             val vault = DatabaseKey(app, name)

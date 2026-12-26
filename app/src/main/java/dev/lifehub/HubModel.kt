@@ -84,18 +84,18 @@ class HubModel(private val app: Application) : AndroidViewModel(app) {
         } catch (_: Exception) { "Запись сохранена. Проверьте сигналы в настройках." }
     }
 
-    private fun commit(action: suspend (LifeDatabase) -> Unit) {
+    private fun commit(failed: (String) -> Unit = ::say, action: suspend (LifeDatabase) -> Unit) {
         val database = db ?: return
         if (!busy.compareAndSet(false, true)) return
         viewModelScope.launch {
             try { writes.withLock { action(database) } }
             catch (e: CancellationException) { throw e }
-            catch (_: Exception) { say("Не удалось сохранить. Проверьте, не изменилась ли запись.") }
+            catch (_: Exception) { failed("Не удалось сохранить. Проверьте, не изменилась ли запись.") }
             finally { busy.value = false }
         }
     }
 
-    fun capture(items: List<Entry>, source: CaptureDraft) {
+    fun capture(items: List<Entry>, source: CaptureDraft, done: () -> Unit = {}) {
         if (items.isEmpty() || draft.value != source || source.body.isBlank()) return
         commit { database ->
             val dao = database.entries()
@@ -105,6 +105,7 @@ class HubModel(private val app: Application) : AndroidViewModel(app) {
             }
             if (source == draft.value) draft.value = source.copy(body = "")
             val result = items.firstOrNull { it.kind == "REMINDER" }?.let { effect(it) }
+            done()
             feedback.value = Feedback(result ?: if (items.size == 1) "Добавлено" else "Добавлено · ${items.size}") {
                 commit { db ->
                     db.withTransaction {
@@ -118,9 +119,9 @@ class HubModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun change(before: Entry?, after: Entry?, undoable: Boolean = true, done: () -> Unit = {}) {
+    fun change(before: Entry?, after: Entry?, undoable: Boolean = true, failed: (String) -> Unit = ::say, done: () -> Unit = {}) {
         val row = after ?: before ?: return
-        commit { database ->
+        commit(failed) { database ->
             val dao = database.entries()
             database.withTransaction {
                 check(dao.find(row.id) == before)
@@ -146,8 +147,16 @@ class HubModel(private val app: Application) : AndroidViewModel(app) {
     private suspend fun registerUpcoming(database: LifeDatabase, report: Boolean) {
         val items = database.entries().upcomingReminders(System.currentTimeMillis())
         val count = items.count { runCatching { Alerts.schedule(app, it) }.getOrDefault(false) }
-        if (report) say("Запланировано сигналов — $count из ${items.size}")
+        if (report && count < items.size) say("Запланировано $count из ${items.size}. Проверьте доступ к уведомлениям.")
+        else if (report && items.isNotEmpty()) say("Запланировано сигналов — $count из ${items.size}")
         else if (items.size > count) say("Часть сигналов не установлена. Проверьте доступ к уведомлениям.")
+    }
+
+    fun afterRestore() {
+        // The picker can leave the screen before the IO coroutine returns. Keep
+        // reminder registration in the activity model and invalidate the old undo.
+        feedback.value = null
+        reschedule()
     }
 
     fun reschedule() {

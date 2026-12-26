@@ -39,6 +39,8 @@ fun Planner(
     onCreate: (LocalDate) -> Unit,
     onToggle: (Entry) -> Unit,
     onBack: () -> Unit,
+    dates: List<Due>,
+    openDate: (Due) -> Unit,
 ) {
     BackHandler(onBack = onBack)
     val now by produceState(ZonedDateTime.now()) {
@@ -51,6 +53,7 @@ fun Planner(
     var epoch by rememberSaveable { mutableLongStateOf(today.toEpochDay()) }
     val date = LocalDate.ofEpochDay(epoch)
     val groups = remember(rows, now.zone) { rows.groupBy { it.calendarDate(now.zone) } }
+    val due = remember(dates) { dates.groupBy { it.date } }
     val events = groups[date].orEmpty().sortedWith(compareBy<Entry> { it.completed }.thenBy { it.dueAt })
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -62,7 +65,7 @@ fun Planner(
             }
         }
         item {
-            CalendarGrid(date, today, groups) { epoch = it.toEpochDay() }
+            CalendarGrid(date, today, groups, due.keys) { epoch = it.toEpochDay() }
         }
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -71,7 +74,15 @@ fun Planner(
                 Button({ onCreate(date) }) { Text("+ Добавить") }
             }
         }
-        if (events.isEmpty()) item {
+        items(due[date].orEmpty(), key = { it.id }) { row ->
+            OutlinedCard(onClick = { openDate(row) }, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp)) {
+                    Text(row.label)
+                    Text("Срок · без сигнала", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        if (events.isEmpty() && due[date].isNullOrEmpty()) item {
             Text("На этот день пока ничего не запланировано", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         items(events, key = { it.id }) { event ->
@@ -103,7 +114,7 @@ fun Planner(
 
 @Composable
 private fun CalendarGrid(
-    date: LocalDate, today: LocalDate, groups: Map<LocalDate?, List<Entry>>, select: (LocalDate) -> Unit,
+    date: LocalDate, today: LocalDate, groups: Map<LocalDate?, List<Entry>>, due: Set<LocalDate>, select: (LocalDate) -> Unit,
 ) {
     Surface(shape = RoundedCornerShape(24.dp)) {
         Column(Modifier.padding(8.dp)) {
@@ -133,7 +144,7 @@ private fun CalendarGrid(
                         if (day == null) Spacer(Modifier.weight(1f))
                         else {
                             val active = day == date
-                            val count = groups[day].orEmpty().size
+                            val count = groups[day].orEmpty().size + if (day in due) 1 else 0
                             val color = if (active) MaterialTheme.colorScheme.onPrimary else pine
                             Box(Modifier.weight(1f).heightIn(min = 46.dp)
                                 .clickable { select(day) }

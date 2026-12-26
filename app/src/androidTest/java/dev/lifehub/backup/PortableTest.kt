@@ -28,7 +28,8 @@ class PortableTest {
     }
 
     @Test fun encryptedRoundTripAndRollback() = runBlocking {
-        val item = Entry(title = "secret marker 43210", day = "2027-02-10")
+        val item = Entry(title = "secret marker 43210", day = "2026-12-21",
+            kind = "REMINDER", dueAt = 1797870000000L)
         val asset = Asset(title = "Garage 1", kind = "GARAGE")
         val image = ByteArrayOutputStream().also {
             Bitmap.createBitmap(30, 30, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it)
@@ -41,6 +42,10 @@ class PortableTest {
             db.entries().insert(item)
             db.areas().add(asset)
             db.documents().save(details)
+            val removed = AreaFact(assetId = null, preset = Tool.EXPENSE.name, title = "Deleted QA",
+                onDay = 18000, amount = 100)
+            db.areas().save(removed)
+            db.areas().save(removed.copy(revision = 2L, deleted = true))
             Portable.export(db, source, testPassword, data)
         }
         val bytes = data.toByteArray()
@@ -54,7 +59,16 @@ class PortableTest {
             assertTrue(runCatching { restore(testPassword, broken) }.isFailure)
             assertTrue(target.list().isEmpty())
             assertTrue(db.entries().observeAll().first().isEmpty())
+            db.areas().setHome(listOf(Section.HOME))
+            assertTrue(runCatching { restore(testPassword, bytes) }.exceptionOrNull() is NonEmptyDestination)
+            assertTrue(target.list().isEmpty())
+            assertTrue(db.entries().observeAll().first().isEmpty())
+            db.areas().setHome(emptyList())
             restore(testPassword, bytes)
+            db.openHelper.readableDatabase.query("SELECT count(*) FROM area_facts").use {
+                assertTrue(it.moveToFirst())
+                assertEquals(0, it.getInt(0))
+            }
             assertEquals(listOf(item), db.entries().observeAll().first())
             assertEquals(listOf(asset), db.areas().observeAssets().first())
             assertEquals(listOf(details), db.documents().observe().first())

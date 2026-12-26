@@ -30,7 +30,7 @@ private val night = darkColorScheme(
     surfaceContainerLow = Color(0xff19252a), surfaceContainerHigh = Color(0xff203238)
 )
 
-internal val appearance = compositionLocalOf { mutableStateOf("system") }
+internal val LocalAppearance = compositionLocalOf { mutableStateOf("system") }
 
 @Composable
 internal fun HubTheme(content: @Composable () -> Unit) {
@@ -39,7 +39,7 @@ internal fun HubTheme(content: @Composable () -> Unit) {
     val mode = remember { mutableStateOf(prefs.getString("theme", null) ?: "system") }
     val dark = when (mode.value) { "light" -> false; "dark" -> true; else -> isSystemInDarkTheme() }
     LaunchedEffect(mode.value) { prefs.edit().putString("theme", mode.value).apply() }
-    CompositionLocalProvider(appearance provides mode) {
+    CompositionLocalProvider(LocalAppearance provides mode) {
         MaterialTheme(colorScheme = if (dark) night else day, content = content)
     }
 }

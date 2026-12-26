@@ -6,16 +6,26 @@ plugins {
 }
 android {
     namespace = "dev.lifehub"
-    compileSdk = 35
+    compileSdk = 37
     defaultConfig {
         applicationId = "dev.lifehub.alpha"
         minSdk = 26
-        targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0-alpha02"
+        targetSdk = 37
+        versionCode = 10001
+        versionName = "1.0.0-beta.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
+    packaging { jniLibs.useLegacyPackaging = true }
+    buildTypes {
+        // Private testing channel. Preserve the existing alpha install identity.
+        create("beta") {
+            initWith(getByName("release"))
+            isDebuggable = false
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
+        }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

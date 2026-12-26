@@ -6,6 +6,8 @@ import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -18,15 +20,36 @@ import dev.lifehub.storage.ArchiveStore
 import dev.lifehub.storage.LifeDatabase
 import kotlinx.coroutines.*
 
-private fun requireLocal(app: Context, uri: Uri) {
-    require(uri.scheme == "content" && uri.authority == "com.android.externalstorage.documents")
-    val id = if (DocumentsContract.isTreeUri(uri)) DocumentsContract.getTreeDocumentId(uri)
-        else DocumentsContract.getDocumentId(uri)
-    require(id.startsWith("primary:") && (DocumentsContract.isDocumentUri(app, uri) || DocumentsContract.isTreeUri(uri)))
+private fun isLocal(app: Context, uri: Uri): Boolean {
+    if (uri.scheme != "content" || uri.authority != "com.android.externalstorage.documents") return false
+    val tree = DocumentsContract.isTreeUri(uri)
+    val document = DocumentsContract.isDocumentUri(app, uri)
+    if (!tree && !document) return false
+    if (tree && !localDocumentId(DocumentsContract.getTreeDocumentId(uri))) return false
+    return !document || localDocumentId(DocumentsContract.getDocumentId(uri))
+}
+
+// Android 8 can issue home: for the Documents directory on primary storage.
+internal fun localDocumentId(id: String): Boolean {
+    val root = id.substringBefore(':')
+    if (root != "primary" && root != "home") return false
+    val path = id.substringAfter(':', "")
+    return path.isNotBlank() && !path.contains('\\') &&
+        path.split('/').none { it.isBlank() || it == "." || it == ".." }
+}
+
+private object LocalFolder : ActivityResultContracts.OpenDocumentTree() {
+    override fun createIntent(context: Context, input: Uri?) =
+        super.createIntent(context, input).putExtra(android.content.Intent.EXTRA_LOCAL_ONLY, true)
+}
+
+private object LocalFile : ActivityResultContracts.OpenDocument() {
+    override fun createIntent(context: Context, input: Array<String>) =
+        super.createIntent(context, input).putExtra(android.content.Intent.EXTRA_LOCAL_ONLY, true)
 }
 
 @Composable
-fun BackupPanel(db: LifeDatabase) {
+fun BackupPanel(db: LifeDatabase, onRestored: () -> Unit) {
     val app = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     var password by remember { mutableStateOf("") }
@@ -58,20 +81,23 @@ fun BackupPanel(db: LifeDatabase) {
         scope.launch {
             try {
                 message = withContext(Dispatchers.IO) {
-                    requireLocal(app, uri)
+                    if (!isLocal(app, uri)) {
+                        return@withContext "Откройте внутреннюю память телефона через боковое меню и выберите папку или файл внутри неё."
+                    }
                     val resolver = app.contentResolver
                     val store = ArchiveStore(app)
                     if (restore) {
                         checkNotNull(resolver.openInputStream(uri)).buffered().use {
                             Portable.restore(db, store, pass, it)
                         }
-                        "Восстановлено. Проверьте сигналы напоминаний на главной."
+                        onRestored()
+                        "Копия восстановлена. Статус сигналов можно проверить на главной."
                     } else {
                         val parent = DocumentsContract.buildDocumentUriUsingTree(uri, DocumentsContract.getTreeDocumentId(uri))
                         val name = "LifeHub-${System.currentTimeMillis()}.lhb"
                         val dest = checkNotNull(DocumentsContract.createDocument(resolver, parent, "application/octet-stream", name))
                         try {
-                            requireLocal(app, dest)
+                            require(isLocal(app, dest))
                             checkNotNull(resolver.openOutputStream(dest)).buffered().use {
                                 Portable.export(db, store, pass, it)
                             }
@@ -84,20 +110,31 @@ fun BackupPanel(db: LifeDatabase) {
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (_: NonEmptyDestination) {
+                message = "В хранилище уже есть данные. Объединение копий не поддерживается. Записи сохранены."
+            } catch (_: javax.crypto.BadPaddingException) {
+                message = "Неверный пароль или копия повреждена. Проверьте пароль и файл."
+            } catch (_: SecurityException) {
+                message = "Нет доступа. Выберите файл или папку во внутренней памяти заново."
+            } catch (_: java.io.IOException) {
+                message = "Ошибка чтения или записи. Проверьте файл и свободное место."
+            } catch (_: IllegalArgumentException) {
+                message = "Формат или содержимое копии не поддерживается."
             } catch (_: Exception) {
-                message = "Проверьте пароль, свободное место и локальную папку. Восстановление только в пустое хранилище."
+                message = if (restore) "Восстановление не выполнено. Нужны пустое хранилище и доступная локальная копия."
+                    else "Не удалось создать копию. Проверьте папку, место и доступность всех вложений."
             } finally { busy = false }
         }
     }
-    val export = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { importing = false; pending = it }
-    val restore = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { importing = true; pending = it }
+    val export = rememberLauncherForActivityResult(LocalFolder) { importing = false; pending = it }
+    val restore = rememberLauncherForActivityResult(LocalFile) { importing = true; pending = it }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Зашифрованная копия", style = MaterialTheme.typography.titleMedium)
         Text("Записи и версии файлов без корзины и черновика. Выберите подпапку внутренней памяти без автосинхронизации. Копия останется вне приложения. Пароль восстановить нельзя.", style = MaterialTheme.typography.bodySmall)
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         Button({ export.launch(null) }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Сохранить в папку") }
         OutlinedButton({ restore.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Восстановить из файла") }
-        if (message.isNotEmpty()) Text(message)
+        if (message.isNotEmpty()) Text(message, color = MaterialTheme.colorScheme.primary)
     }
     fun dismiss() {
         pending = null
@@ -107,7 +144,7 @@ fun BackupPanel(db: LifeDatabase) {
     if (pending != null) AlertDialog(onDismissRequest = ::dismiss,
         title = { Text(if (importing) "Восстановить копию?" else "Создать копию?") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(if (importing) "Только в пустое хранилище. Укажите пароль своей копии."
                     else "Пароль понадобится для восстановления. Не храните его рядом с копией.")
                 OutlinedTextField(password, { password = it.take(256) }, Modifier.fillMaxWidth(),

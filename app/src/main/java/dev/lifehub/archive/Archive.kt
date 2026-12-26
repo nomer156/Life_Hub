@@ -26,6 +26,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.lifehub.storage.ArchiveException
 import dev.lifehub.storage.ArchiveFailure
+import dev.lifehub.storage.ArchiveHit
 import dev.lifehub.storage.ArchiveStore
 import dev.lifehub.storage.ArchiveVersion
 import kotlinx.coroutines.CancellationException
@@ -51,27 +52,35 @@ fun Archive(db: dev.lifehub.storage.LifeDatabase, initialId: String?, initialQue
     var versions by remember { mutableStateOf<List<ArchiveVersion>?>(null) }
     var refresh by remember { mutableIntStateOf(0) }
     var query by remember { mutableStateOf(initialQuery) }
+    var format by rememberSaveable { mutableStateOf(ArchiveFormat.ALL) }
+    var limit by remember(query, format) { mutableIntStateOf(40) }
     var trash by rememberSaveable { mutableStateOf(false) }
     var removed by remember { mutableStateOf<List<ArchiveVersion>>(emptyList()) }
+    var unavailable by remember { mutableIntStateOf(0) }
     var deleting by remember { mutableStateOf<ArchiveVersion?>(null) }
     val details by remember(db) { db.documents().observe() }.collectAsState(emptyList())
     val labels = remember(details, versions) { versionLabels(versions.orEmpty(), details, java.time.LocalDate.now()) }
     var selected by rememberSaveable { mutableStateOf(initialId) }
+    var startPage by remember { mutableIntStateOf(-1) }
     var pendingSeries by rememberSaveable { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
     val indexStatus by store.indexStatus.collectAsState()
-    val revision by store.indexRevision.collectAsState()
-    var hits by remember { mutableStateOf<List<ArchiveVersion>?>(null) }
+    val filtered = remember(versions, format) { versions?.filter(format::accepts) }
+    var hits by remember(query, filtered, refresh, trash) { mutableStateOf<List<ArchiveHit>?>(null) }
 
     LaunchedEffect(refresh) { store.resumeIndexing() }
-    LaunchedEffect(query, revision, versions) {
-        hits = null
-        if (query.isNotBlank()) {
-            kotlinx.coroutines.delay(170)
+    LaunchedEffect(query, filtered, refresh, trash, selected, limit) {
+        val requested = query.trim()
+        val catalog = filtered ?: return@LaunchedEffect
+        if (requested.isNotEmpty() && !trash && selected == null) {
+            kotlinx.coroutines.delay(160)
             try {
-                hits = store.search(query, versions)
+                // Conflate indexing updates without restarting the debounce on every page.
+                store.indexRevision.collect {
+                    hits = store.searchWithContext(requested, catalog, limit)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -81,8 +90,15 @@ fun Archive(db: dev.lifehub.storage.LifeDatabase, initialId: String?, initialQue
     }
     LaunchedEffect(refresh) {
         try {
-            versions = store.list()
-            removed = store.trash()
+            val active = store.snapshot()
+            val deleted = store.snapshot(trash = true)
+            versions = active.files
+            removed = deleted.files
+            unavailable = active.unavailableCount + deleted.unavailableCount
+            if (selected != null && active.files.none { it.id == selected }) {
+                selected = null
+                error = "Эта версия документа недоступна."
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -100,6 +116,8 @@ fun Archive(db: dev.lifehub.storage.LifeDatabase, initialId: String?, initialQue
                 try {
                     val item = store.importFile(uri, series)
                     selected = item.id
+                    startPage = 0
+                    format = ArchiveFormat.ALL
                     query = ""
                     refresh++
                 } catch (cancelled: CancellationException) {
@@ -174,6 +192,10 @@ fun Archive(db: dev.lifehub.storage.LifeDatabase, initialId: String?, initialQue
             } else if (!trash) TextButton({ trash = true }, enabled = !busy) { Text("Корзина · ${removed.size}") }
         }
         indexStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        if (unavailable > 0) Text(
+            "Недоступно файлов в архиве и корзине · $unavailable. Они сохранены на устройстве. Добавление временно отключено.",
+            color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall
+        )
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         error?.let {
             Text(it, color = MaterialTheme.colorScheme.error)
@@ -193,50 +215,78 @@ fun Archive(db: dev.lifehub.storage.LifeDatabase, initialId: String?, initialQue
         } else if (current != null) {
             key(current.id) {
                 Details(current, db)
-                Viewer(store, current, query, busy) {
+                Viewer(store, current, query, startPage, canImport = !busy && unavailable == 0) {
                     pick(current.seriesId)
                 }
             }
         } else {
             OutlinedTextField(
                 query, { query = it.take(150) }, Modifier.fillMaxWidth(),
-                label = { Text("Поиск по названию и тексту") }, singleLine = true
+                label = { Text("Поиск по названию и тексту") }, singleLine = true,
+                trailingIcon = {
+                    if (query.isNotEmpty()) IconButton({ query = "" }) {
+                        Icon(androidx.compose.ui.res.painterResource(dev.lifehub.R.drawable.ic_close), "Очистить поиск")
+                    }
+                }
             )
-            Button({ pick(null) }, Modifier.fillMaxWidth(), enabled = !busy && versions != null) {
-                Text("Добавить документ или фото")
-            }
-            Text("PDF, JPEG, PNG, WebP до 12 МиБ · Фото до 50 Мп · Только на устройстве",
-                style = MaterialTheme.typography.bodySmall)
-            val result = if (query.isBlank()) versions else hits
-            val rows = remember(result) {
-                result.orEmpty().groupBy { it.seriesId }.values.map { group ->
-                    group.sortedByDescending { it.version }
+            Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+                ArchiveFormat.entries.forEach { option ->
+                    FilterChip(format == option, { format = option }, { Text(option.label) })
                 }
             }
-            if (result == null && error == null) CircularProgressIndicator()
-            if (result != null && rows.isEmpty()) {
-                Text(if (query.isBlank()) "Здесь появятся ваши документы и фото." else "Нет совпадений")
+            val all = remember(filtered) { filtered?.map { ArchiveHit(it) } }
+            val result = if (query.isBlank()) all else hits
+            val latest = remember(versions) {
+                versions.orEmpty().groupBy { it.seriesId }.mapValues { (_, files) -> files.maxOf { it.version } }
             }
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(rows, key = { it.first().seriesId }) { group ->
-                    var expanded by remember(query) { mutableStateOf(query.isNotBlank()) }
+            val rows = remember(result, limit) {
+                result.orEmpty().take(limit).groupBy { it.file.seriesId }.values.map { group ->
+                    group.sortedByDescending { it.file.version }
+                }
+            }
+            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (query.isBlank()) item {
+                    Button({ pick(null) }, Modifier.fillMaxWidth(), enabled = !busy && versions != null && unavailable == 0) {
+                        Text("Добавить документ или фото")
+                    }
+                    Text("PDF, JPEG, PNG, WebP до 12 МиБ · Фото до 50 Мп · Только на устройстве",
+                        style = MaterialTheme.typography.bodySmall)
+                }
+                if (result == null && error == null) item { CircularProgressIndicator() }
+                if (result != null && rows.isEmpty()) item {
+                    Text(if (query.isBlank() && format == ArchiveFormat.ALL)
+                        "Здесь появятся ваши документы и фото." else "Нет совпадений")
+                }
+                items(rows, key = { it.first().file.seriesId }) { group ->
+                    var expanded by remember(query, format) { mutableStateOf(query.isNotBlank()) }
                     Card(Modifier.fillMaxWidth()) {
-                        for (file in if (expanded) group else group.take(1)) {
+                        for (hit in if (expanded) group else group.take(1)) {
+                            val file = hit.file
                             TextButton(
-                                { selected = file.id; error = null },
+                                { startPage = hit.page ?: 0; selected = file.id; error = null },
                                 Modifier.fillMaxWidth(), enabled = !busy
                             ) {
                                 Column(Modifier.fillMaxWidth()) {
                                     Text(file.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                     val date = DateFormat.getDateInstance().format(Date(file.createdAt))
                                     labels[file.id]?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-                                    Text("Версия ${file.version} · $date", style = MaterialTheme.typography.bodySmall)
+                                    val newer = latest[file.seriesId]?.takeIf { it > file.version }
+                                    val version = if (newer == null) "Версия ${file.version}"
+                                        else "Версия ${file.version} из $newer"
+                                    Text("$version · ${file.mime.substringAfter('/').uppercase()} · $date",
+                                        style = MaterialTheme.typography.bodySmall)
+                                    MatchExcerpt(hit, query)
                                 }
                             }
                         }
                         if (group.size > 1) TextButton({ expanded = !expanded }) {
                             Text(if (expanded) "Свернуть" else "История версий (${group.size})")
                         }
+                    }
+                }
+                if (result != null && result.size > limit) item {
+                    OutlinedButton({ limit += 40 }, Modifier.fillMaxWidth()) {
+                        Text("Показать ещё · ${result.size - limit}")
                     }
                 }
             }
@@ -249,11 +299,12 @@ private fun ColumnScope.Viewer(
     store: ArchiveStore,
     file: ArchiveVersion,
     query: String,
-    busy: Boolean,
+    startPage: Int,
+    canImport: Boolean,
     addVersion: () -> Unit
 ) {
     val context = LocalContext.current.applicationContext
-    var page by rememberSaveable { mutableIntStateOf(-1) }
+    var page by rememberSaveable { mutableIntStateOf(startPage) }
     var preview by remember { mutableStateOf<Preview?>(null) }
     var failed by remember { mutableStateOf(false) }
     var retry by remember { mutableIntStateOf(0) }
@@ -316,7 +367,7 @@ private fun ColumnScope.Viewer(
             TextButton({ if (page + 1 < (preview?.pageCount ?: 0)) page++ }, enabled = page + 1 < (preview?.pageCount ?: 0)) { Text("Дальше") }
         }
     }
-    OutlinedButton({ confirm = true }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Добавить новую версию") }
+    OutlinedButton({ confirm = true }, Modifier.fillMaxWidth(), enabled = canImport) { Text("Добавить новую версию") }
     if (confirm) AlertDialog(
         onDismissRequest = { confirm = false },
         title = { Text("Новая версия") },

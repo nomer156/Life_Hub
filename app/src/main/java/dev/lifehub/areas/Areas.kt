@@ -23,7 +23,7 @@ import kotlinx.coroutines.launch
 internal val dayFormat = DateTimeFormatter.ofPattern("dd.MM.uuuu").withResolverStyle(ResolverStyle.STRICT)
 private val monthFormat = DateTimeFormatter.ofPattern("LLLL yyyy", Locale.forLanguageTag("ru"))
 
-private fun Section.icon() = when (this) {
+internal fun Section.icon() = when (this) {
     Section.HOME -> R.drawable.ic_home
     Section.VEHICLE -> R.drawable.ic_transport
     Section.MONEY -> R.drawable.ic_finance
@@ -32,23 +32,43 @@ private fun Section.icon() = when (this) {
 }
 
 @Composable
-fun Areas(dao: AreaDao, initialAssetId: String? = null, documents: @Composable (String) -> Unit = {}, onBack: () -> Unit) {
-    val all by remember(dao) { dao.observeAssets() }.collectAsStateWithLifecycle(emptyList())
-    val facts by remember(dao) { dao.observeFacts() }.collectAsStateWithLifecycle(emptyList())
-    var section by remember { mutableStateOf<Section?>(if (initialAssetId == "finance") Section.MONEY else null) }
-    var selected by remember { mutableStateOf(initialAssetId?.takeUnless { it == "finance" }) }
+fun Areas(
+    dao: AreaDao,
+    initialAssetId: String? = null,
+    initialFactId: String? = null,
+    onPlan: (Asset) -> Unit,
+    documents: @Composable (String) -> Unit = {},
+    onBack: () -> Unit,
+) {
+    val plans by remember(dao) { dao.plans() }.collectAsStateWithLifecycle(emptyList())
+    val assetRows by remember(dao) { dao.observeAssets() }.collectAsStateWithLifecycle(null)
+    val factRows by remember(dao) { dao.observeFacts() }.collectAsStateWithLifecycle(null)
+    val all = assetRows
+    val facts = factRows
+    if (all == null || facts == null) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        return
+    }
+    // Resolve the link once, after both flows load. A later update must not reopen an editor.
+    val start = remember(dao, initialAssetId, initialFactId) {
+        areaStart(initialAssetId, initialFactId, all, facts)
+    }
+    var section by remember(start) { mutableStateOf(start.section) }
+    var selected by remember(start) { mutableStateOf(start.asset?.id) }
     val asset = all.find { it.id == selected }
     val area = section ?: asset?.let { Kind.valueOf(it.kind).section }
-    var archived by remember { mutableStateOf(false) }
+    var archived by remember(start) { mutableStateOf(start.asset?.archived == true) }
     val choices = all.filter { Kind.valueOf(it.kind).section == area && it.archived == archived }
     var editAsset by remember { mutableStateOf(false) }
-    var edit by remember { mutableStateOf<AreaFact?>(null) }
-    var month by remember { mutableStateOf(YearMonth.now()) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var edit by remember(start) { mutableStateOf(start.fact) }
+    var month by remember(start) { mutableStateOf(start.month) }
+    var error by remember(start) { mutableStateOf<String?>(null) }
+    var missing by remember(start) { mutableStateOf(initialFactId != null && start.fact == null) }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     fun persist(action: suspend () -> Unit) {
         if (busy) return
+        error = null
         busy = true
         scope.launch {
             try {
@@ -78,6 +98,8 @@ fun Areas(dao: AreaDao, initialAssetId: String? = null, documents: @Composable (
             else it.assetId == asset?.id
         }
     }
+    val fuel = remember(rows, asset) { if (asset == null) emptyMap() else fuelUsage(rows) }
+    var filter by remember(area, month) { mutableStateOf("") }
     val deltas = remember(rows, asset) {
         if (asset == null) emptyMap() else consumption(rows)
     }
@@ -86,8 +108,8 @@ fun Areas(dao: AreaDao, initialAssetId: String? = null, documents: @Composable (
         buildMap<String, Long> {
             facts.forEach { fact ->
                 val id = fact.assetId ?: return@forEach
-                val value = fact.reading ?: return@forEach
-                if (Tool.valueOf(fact.preset).unit == "км") put(id, maxOf(get(id) ?: 0L, value))
+                val value = fact.kmReading() ?: return@forEach
+                put(id, maxOf(get(id) ?: 0L, value))
             }
         }
     }
@@ -136,10 +158,20 @@ fun Areas(dao: AreaDao, initialAssetId: String? = null, documents: @Composable (
                     TextButton({ editAsset = true }) { Text("Настроить") }
                 }
             }
-            if (asset != null) item { documents(asset.id) }
+            if (asset != null) item {
+                if (!asset.archived) OutlinedButton({ onPlan(asset) }) {
+                    Text(when (Kind.valueOf(asset.kind).section) {
+                        Section.VEHICLE -> "Запись в сервис"
+                        Section.HEALTH -> "Запись к врачу"
+                        Section.PET -> "Запись к ветеринару"
+                        else -> "Вызов мастера"
+                    })
+                }
+                documents(asset.id)
+            }
             if (finance) item {
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                    TextButton({ month = month.minusMonths(1) }) { Text("←") }
+                    TextButton({ month = month.minusMonths(1) }, enabled = month > YearMonth.of(1900, 1)) { Text("←") }
                     Text(month.format(monthFormat))
                     TextButton({ month = month.plusMonths(1) }, enabled = month < YearMonth.now()) { Text("→") }
                 }
@@ -148,6 +180,9 @@ fun Areas(dao: AreaDao, initialAssetId: String? = null, documents: @Composable (
                 Text("Доходы  " + rub(income) + "\nРасходы  " + rub(expenses))
                 Text("Итого  " + rub(income - expenses), style = MaterialTheme.typography.titleLarge)
                 Text("Включены расходы по всем объектам", style = MaterialTheme.typography.bodySmall)
+                FinancePanel(plans, facts, month, busy, error, { error = null },
+                    { plan, done -> persist { dao.savePlan(plan); done() } },
+                    { plan, day, done -> persist { check(dao.pay(plan, day)); done() } })
             }
             if (asset?.archived != true) {
                 item { Text("Записать факт", style = MaterialTheme.typography.titleMedium) }
@@ -178,23 +213,37 @@ fun Areas(dao: AreaDao, initialAssetId: String? = null, documents: @Composable (
         }
         if (asset != null || finance) {
             item { Text(if (rows.isEmpty()) "Записей пока нет" else "История", style = MaterialTheme.typography.titleMedium) }
-            items(rows, key = { it.id }) { row ->
+            if (finance && rows.isNotEmpty()) item {
+                OutlinedTextField(filter, { filter = it.take(100) }, Modifier.fillMaxWidth(),
+                    label = { Text("Название, категория или объект") }, singleLine = true)
+            }
+            items(if (finance && filter.isNotBlank()) rows.filter {
+                listOf(it.title, it.category, byId[it.assetId]?.title.orEmpty(), Tool.valueOf(it.preset).label)
+                    .any { value -> value.contains(filter.trim(), true) }
+            } else rows, key = { it.id }) { row ->
                 val tool = Tool.valueOf(row.preset)
                 val linked = byId[row.assetId]
-                Card(onClick = { edit = row }, modifier = Modifier.fillMaxWidth(), enabled = linked?.archived != true) {
+                Card(onClick = { edit = row }, modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(15.dp)) {
                         Text(listOfNotNull(LocalDate.ofEpochDay(row.onDay).format(dayFormat), linked?.title,
                             tool.label).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+                        if (row.category.isNotEmpty()) Text(row.category, style = MaterialTheme.typography.labelLarge)
+                        if (row.track.isNotEmpty()) Text(row.track)
                         if (row.title != tool.label) Text(row.title)
                         row.reading?.let { Text(formatValue(it, tool.scale) + " " + tool.unit) }
                         deltas[row.id]?.let { Text("Расход за период  " + formatValue(it, tool.scale) + " " + tool.unit) }
+                        if (tool == Tool.FUEL) {
+                            row.pricePerLitre()?.let { Text("За литр · " + rub(it)) }
+                            row.odometer?.let { Text("Пробег · $it км") }
+                            Text(fuel[row.id] ?: "Для расчёта нужны две полные заправки с растущим пробегом")
+                        }
                         row.amount?.let { Text((if (tool == Tool.INCOME) "+ " else "− ") + rub(it)) }
                     }
                 }
             }
         }
     }
-    if (editAsset && area != null) AssetDialog(area, asset, busy, { editAsset = false }) { result ->
+    if (editAsset && area != null) AssetDialog(area, asset, busy, error, { error = null; editAsset = false }) { result ->
         persist {
             if (asset == null) dao.add(result) else check(dao.change(result) == 1)
             archived = result.archived
@@ -202,15 +251,18 @@ fun Areas(dao: AreaDao, initialAssetId: String? = null, documents: @Composable (
         }
     }
     edit?.let { row ->
-        FactDialog(row, busy, { edit = null }) { result ->
+        val owner = byId[row.assetId]
+        if (owner?.archived == true) {
+            ArchivedFactDialog(row, owner) { edit = null }
+        } else FactDialog(row, busy, error, { error = null; edit = null }) { result ->
             persist {
                 dao.save(result)
                 if (finance) month = YearMonth.from(LocalDate.ofEpochDay(result.onDay))
             }
         }
     }
-    error?.let {
-        AlertDialog({ error = null }, confirmButton = { TextButton({ error = null }) { Text("Понятно") } },
-            text = { Text(it) })
+    if (missing) {
+        AlertDialog({ missing = false }, confirmButton = { TextButton({ missing = false }) { Text("Понятно") } },
+            text = { Text("Запись больше недоступна. Обновите результаты поиска.") })
     }
 }

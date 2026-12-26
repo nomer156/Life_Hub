@@ -34,6 +34,11 @@ data class ArchiveVersion(
     val createdAt: Long,
 )
 
+/** Transient search result. Never serialize the excerpt or keep it in saved state. */
+class ArchiveHit(val file: ArchiveVersion, val page: Int? = null, val excerpt: String? = null)
+
+class ArchiveSnapshot(val files: List<ArchiveVersion>, val unavailableCount: Int)
+
 enum class ArchiveFailure { TOO_LARGE, UNSUPPORTED, INVALID, DUPLICATE }
 class ArchiveException(val reason: ArchiveFailure) : Exception()
 
@@ -50,7 +55,18 @@ class ArchiveStore internal constructor(context: Context, private val folder: St
     val indexStatus: kotlinx.coroutines.flow.StateFlow<String?> get() = index.status
     suspend fun resumeIndexing() = index.resume(this)
     suspend fun search(query: String, catalog: List<ArchiveVersion>? = null): List<ArchiveVersion> =
-        index.search(catalog ?: list(), query)
+        searchWithContext(query, catalog).map { it.file }
+
+    suspend fun searchWithContext(
+        query: String,
+        catalog: List<ArchiveVersion>? = null,
+        excerptLimit: Int = 50
+    ): List<ArchiveHit> = withContext(Dispatchers.IO) {
+        val hits = index.search(catalog ?: list(), query, excerptLimit)
+        // A caller can still hold an older snapshot, including a now-trashed title.
+        hits.filter { isLive(it.file.id) }
+    }
+
     suspend fun matchingPage(id: String, query: String) = index.page(id, query)
     internal fun isLive(id: String) = File(directory, "$id.lhv").isFile
     private val vault = DatabaseKey(app, folder)
@@ -59,6 +75,26 @@ class ArchiveStore internal constructor(context: Context, private val folder: St
 
     suspend fun list(): List<ArchiveVersion> = access { key ->
         catalog(key).map { it.item }.sortedByDescending { it.createdAt }
+    }
+
+    /**
+     * Read-only UI listing. A damaged header must not hide intact originals.
+     * Backup, import and restore still require the complete, verified catalog.
+     */
+    suspend fun snapshot(trash: Boolean = false): ArchiveSnapshot = access { key ->
+        val extension = if (trash) "trash" else "lhv"
+        val originals = checkNotNull(directory.listFiles()).filter { it.extension == extension }
+        val available = originals.mapNotNull { file ->
+            currentCoroutineContext().ensureActive()
+            try {
+                readMetadata(file, key).item
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+        }
+        ArchiveSnapshot(available.sortedByDescending { it.createdAt }, originals.size - available.size)
     }
 
     suspend fun read(id: String): ByteArray = access { key ->
@@ -297,10 +333,11 @@ class ArchiveStore internal constructor(context: Context, private val folder: St
     }
 
     private fun catalog(key: SecretKeySpec, extension: String = "lhv"): List<Metadata> =
-        checkNotNull(directory.listFiles()).filter { it.extension == extension }.map { file ->
-            DataInputStream(file.inputStream()).use {
-                metadata(it, file.nameWithoutExtension, file.length(), key)
-            }
+        checkNotNull(directory.listFiles()).filter { it.extension == extension }.map { readMetadata(it, key) }
+
+    private fun readMetadata(file: File, key: SecretKeySpec): Metadata =
+        DataInputStream(file.inputStream()).use {
+            metadata(it, file.nameWithoutExtension, file.length(), key)
         }
 
     private fun metadata(input: DataInputStream, id: String, size: Long, key: SecretKeySpec): Metadata {

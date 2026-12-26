@@ -50,4 +50,42 @@ class AreaRulesTest {
         assertTrue(validReading(newer.copy(assetId = "other"), listOf(oil)))
         assertTrue(validReading(newer, listOf(oil.copy(preset = "GAS"))))
     }
+
+    @Test fun sameDayMileageMustRespectTheOrderOfConfirmation() {
+        val fill = oil.copy(id = "fuel", preset = "FUEL", reading = 20000, odometer = 8450, created = oil.created + 1)
+        assertFalse(validReading(fill, listOf(oil)))
+        assertFalse(validReading(oil, listOf(fill)))
+        assertTrue(validReading(fill.copy(odometer = 8500), listOf(oil)))
+    }
+
+    @Test fun separateMaintenanceSchedulesAreNamedAndReplacedIndependently() {
+        val brakes = oil.copy(id = "brakes", preset = "SERVICE", track = "Тормоза")
+        val belt = brakes.copy(id = "belt", track = "Ремень")
+        val replacement = brakes.copy(id = "updated", track = "тормоза",
+            onDay = brakes.onDay + 1, reading = 9200)
+        val due = deadlines(listOf(brakes, belt, replacement))
+        assertEquals(2, due.size)
+        assertEquals(14200L, due.single { it.label.endsWith("тормоза") }.km)
+        assertEquals(13500L, due.single { it.label.endsWith("Ремень") }.km)
+    }
+
+    @Test fun searchResultRetainsParentSectionAndHistoricalMonth() {
+        val car = Asset(id = "car", title = "A", kind = "CAR", archived = true)
+        val assets = listOf(car, car.copy(id = "another", archived = false))
+        val expense = oil.copy(id = "expense", assetId = null, preset = "EXPENSE", reading = null)
+        val facts = listOf(oil, expense)
+        val fromPin = areaStart("car", null, assets, facts)
+        assertEquals(Section.VEHICLE, fromPin.section)
+        assertEquals(car, fromPin.asset)
+        val fromSearch = areaStart("another", oil.id, assets, facts)
+        assertEquals(car, fromSearch.asset)
+        assertEquals(oil, fromSearch.fact)
+        val money = areaStart(null, expense.id, assets, facts)
+        assertEquals(Section.MONEY, money.section)
+        assertEquals(java.time.YearMonth.from(jan), money.month)
+        assertEquals(expense, money.fact)
+        assertNull(areaStart("car", "gone", assets, facts).fact)
+        assertNull(areaStart(null, oil.id, emptyList(), facts).fact)
+        assertNull(areaStart("car", oil.id, assets, listOf(oil.copy(deleted = true))).fact)
+    }
 }

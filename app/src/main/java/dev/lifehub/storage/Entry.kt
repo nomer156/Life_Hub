@@ -22,6 +22,7 @@ data class Entry(
     val completed: Boolean = false,
     val day: String? = null,
     val snoozeAt: Long? = null,
+    val assetId: String? = null,
 )
 
 /** A draft is never a task and never triggers effects or notifications. */

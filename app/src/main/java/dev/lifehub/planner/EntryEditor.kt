@@ -25,13 +25,16 @@ fun EntryEditor(
     onSave: (Entry) -> Unit,
     onDelete: (Entry) -> Unit,
     onDismiss: () -> Unit,
+    initialAsset: dev.lifehub.areas.Asset? = null,
+    saving: Boolean = false,
+    failure: String? = null,
 ) = key(original?.id, initialDay) {
     val zone = ZoneId.systemDefault()
     val context = LocalContext.current
-    var name by remember { mutableStateOf(original?.title.orEmpty()) }
+    var name by remember { mutableStateOf(original?.title ?: initialAsset?.title.orEmpty()) }
     var kind by remember { mutableStateOf(when (original?.kind) {
         "EVENT_ALERT" -> "EVENT"
-        null -> "TASK"
+        null -> if (initialAsset == null) "TASK" else "EVENT"
         else -> original?.kind ?: "TASK"
     }) }
     var withAlarm by remember { mutableStateOf(original?.kind == "EVENT_ALERT") }
@@ -43,25 +46,24 @@ fun EntryEditor(
     val picker = remember { mutableStateOf<android.app.Dialog?>(null) }
     DisposableEffect(Unit) { onDispose { picker.value?.dismiss() } }
     var deleting by remember { mutableStateOf(false) }
-    var submitting by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val signal = kind == "REMINDER" || (kind == "EVENT" && withAlarm)
     val secure = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn)
     if (deleting && original != null) {
         AlertDialog(onDismissRequest = { deleting = false }, properties = secure,
-            title = { Text("Удалить запись?") }, text = { Text(original.title) },
+            title = { Text("Удалить запись?") }, text = { Column { Text(original.title); failure?.let { Text(it, color = MaterialTheme.colorScheme.error) } } },
             dismissButton = { TextButton({ deleting = false }) { Text("Отмена") } },
             confirmButton = {
-                TextButton({ if (!submitting) { submitting = true; onDelete(original) } }) {
+                TextButton({ onDelete(original) }, enabled = !saving) {
                     Text("Удалить", color = MaterialTheme.colorScheme.error)
                 }
             })
     } else {
-        AlertDialog(onDismissRequest = onDismiss, properties = secure,
+        AlertDialog(onDismissRequest = { if (!saving) onDismiss() }, properties = secure,
             title = { Text(if (original == null) "Новая запись" else "Изменить запись") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedTextField(name, { name = it.take(300); error = null },
+                    OutlinedTextField(name, { name = it.take(600); error = null },
                         Modifier.fillMaxWidth(), label = { Text("Название") }, maxLines = 4)
                     if (kind != "SHOPPING") {
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -109,15 +111,14 @@ fun EntryEditor(
                         }
                         Text(if (signal) "Время сигнала приблизительное" else "Без сигнала")
                     }
-                    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    (error ?: failure)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     if (original != null) TextButton({ deleting = true }) {
                         Text("Удалить запись", color = MaterialTheme.colorScheme.error)
                     }
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    if (submitting) return@Button
+                Button(enabled = !saving, onClick = {
                     val day = date
                     val hour = time
                     val due = if (day != null && hour != null) resolveMoment(day, hour, zone) else null
@@ -132,15 +133,15 @@ fun EntryEditor(
                         else -> null
                     }
                     if (error == null) {
-                        submitting = true
                         onSave((original ?: Entry(title = name.trim())).copy(
                             title = name.trim(), kind = targetKind, dueAt = due,
+                            assetId = original?.assetId ?: initialAsset?.id,
                             day = day?.takeIf { due == null }?.toString(),
                             snoozeAt = if (sameSchedule) original?.snoozeAt else null,
                         ))
                     }
                 }) { Text("Сохранить") }
             },
-            dismissButton = { TextButton(onDismiss) { Text("Отмена") } })
+            dismissButton = { TextButton(onDismiss, enabled = !saving) { Text("Отмена") } })
     }
 }

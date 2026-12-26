@@ -9,6 +9,27 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import net.zetetic.database.sqlcipher.SQLiteDatabase
 
+private val whitespace = Regex("[\\p{Cc}\\p{Cf}\\p{Z}]+")
+private val words = Regex("[\\p{L}\\p{N}]+")
+private fun normalize(text: String) =
+    Normalizer.normalize(text, Normalizer.Form.NFKC).lowercase().replace('ё', 'е')
+
+internal fun queryTerms(query: String): List<String> =
+    words.findAll(normalize(query.take(150))).take(12).map { it.value }.toList()
+
+internal fun matchRanges(excerpt: String, query: String): List<IntRange> {
+    val terms = queryTerms(query)
+    return words.findAll(excerpt).mapNotNull { word ->
+        val prefix = terms.filter { word.value.startsWith(it) }.maxByOrNull { it.length }
+        prefix?.let { word.range.first until word.range.first + it.length }
+    }.toList()
+}
+
+// Bound both the cursor payload (SQL substr) and visible text. OCR is untrusted:
+// never let bidi overrides, invisible separators or newlines control nearby labels.
+internal fun cleanExcerpt(raw: String): String? =
+    raw.take(200).replace(whitespace, " ").trim().takeIf { it.isNotBlank() }
+
 /** Separate encrypted, rebuildable cache. Each commit advances a single immutable version by one page. */
 internal class SearchIndex(private val context: Context, name: String) {
     private val vault = DatabaseKey(context, "$name.search-v1")
@@ -16,13 +37,9 @@ internal class SearchIndex(private val context: Context, name: String) {
         val serial = Mutex()
         val publication = Mutex()
         val databaseMutex = Mutex()
-        val words = Regex("[\\p{L}\\p{N}]+")
     }
     val revision = MutableStateFlow(0L)
     val status = MutableStateFlow<String?>(null)
-
-    private fun normalize(text: String) =
-        Normalizer.normalize(text, Normalizer.Form.NFKC).lowercase().replace('ё', 'е')
 
     private suspend fun <T> database(body: suspend (SQLiteDatabase) -> T): T = withContext(Dispatchers.IO) {
         // Serialize open and close only. No database transaction spans OCR.
@@ -48,8 +65,7 @@ internal class SearchIndex(private val context: Context, name: String) {
         }
     }
 
-    private fun expression(query: String) = words.findAll(normalize(query.take(150))).take(12)
-        .joinToString(" AND ") { "\"${it.value}\"*" }
+    private fun expression(query: String) = queryTerms(query).joinToString(" AND ") { "\"$it\"*" }
 
     suspend fun page(id: String, query: String): Int {
         val phrase = expression(query)
@@ -62,25 +78,50 @@ internal class SearchIndex(private val context: Context, name: String) {
         } catch (e: CancellationException) { throw e } catch (_: Exception) { 0 }
     }
 
-    suspend fun search(files: List<ArchiveVersion>, query: String): List<ArchiveVersion> {
+    suspend fun search(files: List<ArchiveVersion>, query: String, excerptLimit: Int): List<ArchiveHit> {
         val needle = normalize(query.trim().take(150))
-        if (needle.isEmpty() || files.isEmpty()) return files
-        val titles = files.filter { normalize(it.title).contains(needle) }
+        if (needle.isEmpty() || files.isEmpty()) return files.map { ArchiveHit(it) }
+        val titles = files.filter { normalize(it.title).contains(needle) }.map { ArchiveHit(it) }
         val expression = expression(query)
         if (expression.isBlank() || !vault.database.exists()) return titles
-        val matches: Set<String> = try {
+        return try {
             database { db ->
-                db.query("SELECT DISTINCT id FROM pages WHERE pages MATCH ? LIMIT 200", arrayOf<Any>(expression)).use {
-                    buildSet<String> { while (it.moveToNext()) add(it.getString(0)) }
+                // The smallest page identifies one immutable row per version (SQLite
+                // MIN with a single aggregate). Avoid reading every matching page.
+                val matches = db.query(
+                    "SELECT id, MIN(page), rowid FROM pages WHERE pages MATCH ? GROUP BY id",
+                    arrayOf<Any>(expression)
+                ).use { cursor ->
+                    buildMap {
+                        while (cursor.moveToNext()) {
+                            put(cursor.getString(0), cursor.getInt(1) to cursor.getLong(2))
+                        }
+                    }
+                }
+                val ordered = (titles.map { it.file } + files.filter { it.id in matches }).distinctBy { it.id }
+                val rows = ordered.take(excerptLimit.coerceAtLeast(0)).mapNotNull { matches[it.id]?.second }
+                val snippets = mutableMapOf<String, String?>()
+                for (chunk in rows.chunked(50)) {
+                    currentCoroutineContext().ensureActive()
+                    val placeholders = chunk.joinToString(",") { "?" }
+                    db.query(
+                        "SELECT id, substr(snippet(pages, 2, '', '', '…', 12), 1, 200) FROM pages " +
+                            "WHERE pages MATCH ? AND rowid IN ($placeholders)",
+                        arrayOf<Any>(expression, *chunk.toTypedArray())
+                    ).use { cursor ->
+                        while (cursor.moveToNext()) snippets[cursor.getString(0)] = cleanExcerpt(cursor.getString(1))
+                    }
+                }
+                ordered.map { file ->
+                    ArchiveHit(file, matches[file.id]?.first, snippets[file.id])
                 }
             }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             status.value = "Доступен поиск только по названиям"
-            return titles
+            titles
         }
-        return (titles + files.filter { it.id in matches }).distinctBy { it.id }
     }
 
     /** Serialize publication with deletion. A slow OCR pass must not delay a delete. */
@@ -103,7 +144,7 @@ internal class SearchIndex(private val context: Context, name: String) {
         serial.withLock {
             var failures = 0
             try {
-                val files = store.list()
+                val files = store.snapshot().files
                 if (files.isEmpty()) return@withLock
                 database { db ->
                     PageText(context).use { reader ->

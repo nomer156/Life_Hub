@@ -21,7 +21,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.lifehub.storage.LifeDatabase
 
-private val lockEnabled = compositionLocalOf { mutableStateOf(false) }
+private val LocalAppLock = compositionLocalOf { mutableStateOf(false) }
 
 @Composable
 fun PrivacyGate(content: @Composable () -> Unit) {
@@ -56,21 +56,21 @@ fun PrivacyGate(content: @Composable () -> Unit) {
                 }) { Text("Разблокировать") }
             } else Text("Установите блокировку экрана в настройках телефона.")
         }
-    } else CompositionLocalProvider(lockEnabled provides enabled) {
+    } else CompositionLocalProvider(LocalAppLock provides enabled) {
         state.SaveableStateProvider("hub", content)
     }
 }
 
 @Composable
-fun Settings(db: LifeDatabase, back: () -> Unit) {
+fun Settings(db: LifeDatabase, back: () -> Unit, onRestored: () -> Unit) {
     val context = LocalContext.current
     val secure = context.getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true
-    val enabled = lockEnabled.current
+    val enabled = LocalAppLock.current
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         TextButton(back) { Text("‹  Сегодня") }
         Text("Настройки", style = MaterialTheme.typography.headlineLarge)
-        val theme = appearance.current
+        val theme = LocalAppearance.current
         Text("Оформление", style = MaterialTheme.typography.titleMedium)
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf("system" to "Система", "light" to "Светлое", "dark" to "Тёмное").forEach { (id, label) ->
@@ -95,8 +95,30 @@ fun Settings(db: LifeDatabase, back: () -> Unit) {
         }) { Text("Уведомления Android") }
         Text("Данные хранятся на устройстве. Удаление приложения удаляет локальные записи и ключи.")
         HorizontalDivider()
-        dev.lifehub.backup.BackupPanel(db)
-        Text("Life Hub · 0.2.0 alpha", style = MaterialTheme.typography.labelLarge)
+        dev.lifehub.backup.BackupPanel(db, onRestored)
+        Text("Life Hub · ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.labelLarge)
+        var about by remember { mutableStateOf(false) }
+        OutlinedButton({ about = true }) { Text("О данных и компонентах") }
+        if (about) {
+            var license by remember { mutableStateOf("NOTICE.txt") }
+            val credits by produceState("", license) {
+                value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    context.assets.open("ocr/$license").bufferedReader().use { it.readText() }
+                }
+            }
+            AlertDialog(onDismissRequest = { about = false },
+                title = { Text("Распознавание на устройстве") },
+                text = {
+                    Column {
+                        Row(Modifier.horizontalScroll(rememberScrollState())) {
+                            for (name in listOf("NOTICE.txt","LICENSE","tesseract-LICENSE.txt","leptonica-LICENSE.txt","libpng-LICENSE.txt","IJG-README.txt"))
+                                TextButton({ license = name }) { Text(name.substringBefore(".txt")) }
+                        }
+                        key(license) { Text(credits, Modifier.verticalScroll(rememberScrollState()), style = MaterialTheme.typography.bodySmall) }
+                    }
+                },
+                confirmButton = { TextButton({ about = false }) { Text("Закрыть") } })
+        }
         Text("Распознавание текста выполняется на устройстве. Проверяйте найденные даты и номера по оригиналу.")
     }
 }

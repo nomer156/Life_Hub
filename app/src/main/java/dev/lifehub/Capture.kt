@@ -53,7 +53,7 @@ internal fun Capture(source: CaptureDraft, busy: Boolean, change: (String, Captu
         val parsed = QuickCapture.parse(text, kind)
         if (parsed.error != null) return
         if (products.size > 1) { batch = true; return }
-        save(listOf(Entry(title = parsed.title, kind = kind.name, day = parsed.date?.toString(),
+        save(listOf(Entry(title = parsed.title, kind = kind.name, day = parsed.date?.takeIf { parsed.dueAt == null }?.toString(),
             dueAt = parsed.dueAt?.toInstant()?.toEpochMilli())), source)
         if (kind != CaptureKind.SHOPPING) manager.clearFocus()
     }
