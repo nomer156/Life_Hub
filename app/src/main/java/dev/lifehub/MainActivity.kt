@@ -155,9 +155,10 @@ private fun Routes(model: HubModel) {
     val assets by remember(areas) { areas.observeAssets() }.collectAsStateWithLifecycle(emptyList())
     val facts by remember(areas) { areas.observeFacts() }.collectAsStateWithLifecycle(emptyList())
     val plans by remember(areas) { areas.plans() }.collectAsStateWithLifecycle(emptyList())
-    val today by produceState(LocalDate.now()) {
-        while (true) { kotlinx.coroutines.delay(60_000); value = LocalDate.now() }
+    val now by produceState(ZonedDateTime.now()) {
+        while (true) { kotlinx.coroutines.delay(30_000); value = ZonedDateTime.now() }
     }
+    val today = now.toLocalDate()
     val details by remember(database) { database.documents().observe() }.collectAsStateWithLifecycle(emptyList())
     val foundAssets = remember(query, assets) {
         if (!searching) emptyList() else assets.filter { it.title.contains(query.trim(), true) }
@@ -233,6 +234,27 @@ private fun Routes(model: HubModel) {
             .sortedBy { row -> row.snoozeAt ?: row.dueAt ?: row.calendarDate(ZoneId.systemDefault())
                 ?.atStartOfDay(ZoneId.systemDefault())?.toInstant()?.toEpochMilli() ?: Long.MAX_VALUE }
     }
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val shoppingFirst = !history && !searching && draft.mode == "SHOPPING"
+    val groups = remember(visible, now, history, searching, shoppingFirst) {
+        val grouped = visible.groupBy { row ->
+            val at = row.snoozeAt ?: row.dueAt
+            val date = at?.let { Instant.ofEpochMilli(it).atZone(now.zone).toLocalDate() }
+                ?: row.calendarDate(now.zone)
+            when {
+                row.kind == "SHOPPING" -> "Покупки"
+                history || searching -> ""
+                date == null -> "Без даты"
+                date < today || (at != null && at < now.toInstant().toEpochMilli()) -> "Просрочено"
+                date == today -> "Сегодня"
+                date == today.plusDays(1) -> "Завтра"
+                else -> "Позже"
+            }
+        }
+        val sections = listOf("", "Просрочено", "Сегодня", "Завтра", "Без даты", "Позже")
+        val order = if (shoppingFirst) listOf("Покупки") + sections else sections + "Покупки"
+        order.mapNotNull { name -> grouped[name]?.let { name to it } }
+    }
     BackHandler(query.isNotEmpty() || history) { query = ""; history = false }
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
@@ -271,7 +293,7 @@ private fun Routes(model: HubModel) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(when { query.isNotBlank() -> "Найдено · ${visible.size + matches.size + foundAssets.size + foundFacts.size}"
-                        history -> "Выполнено"; else -> "В планах" },
+                        history -> "Выполнено"; shoppingFirst -> "Список покупок"; else -> "В планах" },
                         Modifier.weight(1f), fontSize = 22.sp, fontWeight = FontWeight.Bold)
                     if (query.isBlank()) TextButton({ history = !history }) {
                         Text(if (history) "К планам" else "Выполнено · ${list.count { it.completed }}")
@@ -313,20 +335,25 @@ private fun Routes(model: HubModel) {
                 }
             }
             if (waitingForIndex) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-            if (!waitingForIndex && visible.isEmpty() && matches.isEmpty() && foundAssets.isEmpty() && foundFacts.isEmpty() && (history || dates.none { it.date <= today.plusDays(30) } || searching)) item {
+            if (!waitingForIndex && visible.isEmpty() && matches.isEmpty() && foundAssets.isEmpty() && foundFacts.isEmpty() && (history || shoppingFirst || dates.none { it.date <= today.plusDays(30) } || searching)) item {
                 Text(when { query.isNotBlank() -> "Совпадений нет"
                     history -> "Здесь появятся завершённые дела"
                     else -> "Пока дел нет. Добавьте первое в строке выше." }, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            val shoppingFirst = !history && !searching && draft.mode == "SHOPPING"
-            for (shopping in listOf(shoppingFirst, !shoppingFirst)) {
-                val group = visible.filter { (it.kind == "SHOPPING") == shopping }
-                if (shoppingFirst && !shopping && group.isNotEmpty()) item {
-                    Text("Остальные дела", fontSize = 19.sp, fontWeight = FontWeight.Bold)
+            for ((section, group) in groups) {
+                val late = section == "Просрочено"
+                if (late) item(key = "overdue-control") {
+                    Surface(onClick = { expanded = !expanded }, shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.errorContainer) {
+                        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Просрочено · ${group.size}", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                            Text(if (expanded) "Свернуть" else "Показать")
+                        }
+                    }
+                } else if (section.isNotEmpty()) item(key = "section-$section") {
+                    Text("$section · ${group.size}", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                 }
-                if (shopping && group.isNotEmpty()) item {
-                    Text("Покупки · ${group.size}", fontSize = 19.sp, fontWeight = FontWeight.Bold)
-                }
+                if (late && !expanded) continue
                 items(group, key = { it.id }) { row ->
                     Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface) {
                         Row(Modifier.fillMaxWidth().clickable { selected = row }.padding(vertical = 7.dp),
@@ -335,7 +362,14 @@ private fun Routes(model: HubModel) {
                             Column(Modifier.weight(1f)) {
                                 row.assetId?.let { id -> assets.find { it.id == id }?.let { Text(it.title, color = pine, fontSize = 12.sp) } }
                                 Text(row.title, textDecoration = if (row.completed) TextDecoration.LineThrough else null)
-                                (row.snoozeAt ?: row.dueAt)?.let { Text(it.label(), fontSize = 13.sp, color = pine) } ?: row.day?.let { Text(it, fontSize = 13.sp) }
+                                (row.snoozeAt ?: row.dueAt)?.let { Text(it.label(), fontSize = 13.sp, color = pine) } ?: row.calendarDate(now.zone)?.let {
+                                    Text(it.format(dayTitle), fontSize = 13.sp, color = pine)
+                                }
+                            }
+                            if (row.kind == "TASK" && late && row.dueAt == null) {
+                                TextButton({
+                                    model.change(row, row.copy(day = today.toString()))
+                                }, enabled = !busy) { Text("На сегодня") }
                             }
                             if (row.kind in setOf("REMINDER", "EVENT_ALERT")) Icon(painterResource(R.drawable.ic_reminder), "Напоминание")
                             Icon(painterResource(R.drawable.ic_chevron_right), "Изменить", Modifier.padding(10.dp))

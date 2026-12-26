@@ -67,3 +67,6 @@ areas/Finance, MoneyPlan, Tiles и AreaStart, planner/Due, archive/Matches, сх
 
 ## 27.12.2026 · Android 17 · 1.0.0-beta.1
 History.kt формирует историю из записей, фактов и файлов. BETA_REPORT.md описывает результат, ограничения и настройку SDK. README.md содержит ссылку на LifeHub.apk.
+
+## 27.12.2026 · Главная и быстрый ввод · 1.0.0-beta.2
+MainActivity.kt — группы сроков и перенос. Capture.kt — подсказки и редактирование списка. History.kt — порядок фильтров. README и BETA_REPORT обновлены.

@@ -69,9 +69,10 @@ internal fun HistoryScreen(entries: List<Entry>, assets: List<Asset>, facts: Lis
     }
     val all = rows.orEmpty()
     val filters = remember(all, group) {
-        linkedSetOf("Все", group).apply {
+        linkedSetOf("Все").apply {
             if (all.any { it.money }) add("Финансы")
             all.forEach { add(it.group) }
+            add(group)
         }
     }
     val visible = remember(all, group, query) {

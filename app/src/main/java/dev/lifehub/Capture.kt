@@ -91,6 +91,29 @@ internal fun Capture(source: CaptureDraft, busy: Boolean, change: (String, Captu
                         unfocusedContainerColor = MaterialTheme.colorScheme.surface, focusedIndicatorColor = Color.Transparent,
                         unfocusedIndicatorColor = Color.Transparent))
             }
+            if (text.isNotBlank() && kind != CaptureKind.SHOPPING) {
+                val options = when (kind) {
+                    CaptureKind.TASK -> listOf("Сегодня" to "сегодня", "Завтра" to "завтра", "Послезавтра" to "послезавтра")
+                    else -> listOf("Через 15 мин" to "через 15 мин", "Через час" to "через 1 час",
+                        "Завтра в 9:00" to "завтра в 09:00")
+                }
+                val choices = remember(text, kind) {
+                    options.mapNotNull { (label, suffix) ->
+                        val candidate = text.trimEnd() + " " + suffix
+                        if (candidate.length <= 600 && QuickCapture.parse(candidate, kind).error == null)
+                            label to candidate else null
+                    }
+                }
+                if (choices.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    choices.forEach { (label, value) ->
+                        Surface(onClick = { change(value, kind) }, color = mint, contentColor = ink,
+                            shape = RoundedCornerShape(14.dp)) {
+                            Text(label, Modifier.padding(horizontal = 12.dp, vertical = 10.dp), fontSize = 14.sp)
+                        }
+                    }
+                }
+            }
             if (text.isNotBlank()) {
                 val hint = preview.error ?: preview.dueAt?.let {
                     it.format(hintFormat) + if (kind == CaptureKind.REMINDER) " · неточный сигнал" else " · без сигнала"
@@ -99,15 +122,26 @@ internal fun Capture(source: CaptureDraft, busy: Boolean, change: (String, Captu
             }
         }
     }
-    if (batch) AlertDialog(onDismissRequest = { batch = false },
+    if (batch) {
+        var edited by remember(source) { mutableStateOf(products.joinToString("\n")) }
+        val lines = edited.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        val single = lines.joinToString(", ")
+        AlertDialog(onDismissRequest = { batch = false },
         title = { Text("Разделить список?") },
-        text = { Text(products.joinToString("\n") { "• $it" }, Modifier.verticalScroll(rememberScrollState())) },
+        text = {
+            Column {
+                OutlinedTextField(edited, { edited = it.take(600) }, Modifier.fillMaxWidth(),
+                    label = { Text("Каждый товар с новой строки") }, minLines = 3, maxLines = 7)
+                Text("Позиций · ${lines.size}", color = MaterialTheme.colorScheme.primary)
+            }
+        },
         confirmButton = { TextButton({
             batch = false
-            save(products.map { Entry(title = it, kind = "SHOPPING") }, source)
-        }) { Text("Добавить по отдельности") } },
+            save(lines.map { Entry(title = it, kind = "SHOPPING") }, source)
+        }, enabled = lines.isNotEmpty() && !busy) { Text("Добавить по отдельности") } },
         dismissButton = { TextButton({
             batch = false
-            save(listOf(Entry(title = text.trim(), kind = "SHOPPING")), source)
-        }) { Text("Одним пунктом") } })
+            save(listOf(Entry(title = if (edited == products.joinToString("\n")) text.trim() else single, kind = "SHOPPING")), source)
+        }, enabled = lines.isNotEmpty() && single.length <= 600 && !busy) { Text("Одним пунктом") } })
+    }
 }
