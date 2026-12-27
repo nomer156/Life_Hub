@@ -11,9 +11,10 @@ internal fun validateRow(table: String, data: Array<Any?>, files: Map<String, St
     fun number(i: Int) = data[i] as Long
     fun flag(i: Int) = require(number(i) in 0..1)
     fun date(i: Int) = data[i]?.let { LocalDate.parse(text(i)).also { require(it.year in 1..9999) } }
-    if (table !in setOf("home_options", "work_schedule", "day_overrides")) id(0)
+    if (table !in setOf("home_options", "work_schedule", "day_overrides", "planner_state")) id(0)
     fun validText(i: Int, limit: Int) = require(text(i).isNotBlank() && text(i).length <= limit)
     when (table) {
+        "planner_state" -> dev.lifehub.storage.PlannerState(text(0),text(1)).values()
         "work_schedule" -> {
             require(number(0) == 1L && dev.lifehub.storage.validDay(number(1)))
             require(text(2).length in 1..366 && text(2).all { it == '0' || it == '1' })

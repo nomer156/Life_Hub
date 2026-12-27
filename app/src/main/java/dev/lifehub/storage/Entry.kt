@@ -39,6 +39,9 @@ interface EntryDao {
     @Query("SELECT * FROM capture_drafts WHERE id = 1")
     suspend fun draft(): CaptureDraft?
 
+    @Query("SELECT EXISTS(SELECT 1 FROM entries WHERE kind = 'SHOPPING' AND shoppingList = :name)")
+    suspend fun hasShoppingList(name: String): Boolean
+
     @Upsert
     suspend fun rememberDraft(value: CaptureDraft)
 

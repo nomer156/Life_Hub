@@ -79,3 +79,6 @@ ProductEditor и ShoppingBoard отвечают за списки и чек. Hub
 
 ## 27.12.2026 · Бесплатные сценарии и инструменты
 IDEAS.md, IDEAS_HOME.md и REUSE.md — банк идей и варианты повторного использования. ROLES.md, .codex/agents, .codex/config.toml и .agents/skills/service-parity — рабочая конфигурация проекта.
+
+## 27.12.2026 · Меню и каталоги · 1.0.0-beta.5
+MEALS.md, app/src/main/assets/*_official.tsv, MealCatalog, MealEngine, MealPlanner, MealPrices. PlannerState — поля расчётов в SQLCipher и LHB 10. Сценарий запускается из ShoppingBoard, транзакция в HubModel.

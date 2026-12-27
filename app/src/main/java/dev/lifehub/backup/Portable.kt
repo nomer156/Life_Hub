@@ -21,7 +21,8 @@ internal object Portable {
     private const val OLD_MAGIC = 0x4c484204
     private const val V7 = 0x4c484207
     private const val V8 = 0x4c484208
-    private const val MAGIC = 0x4c484209
+    private const val V9 = 0x4c484209
+    private const val MAGIC = 0x4c48420a
     private const val LIMIT = 12 * 1024 * 1024
     private fun tables(format: Int) = linkedMapOf(
         "entries" to ("id,title,kind,createdAt,dueAt,completed,day,snoozeAt" + if (format >= V7) ",assetId" else ""),
@@ -41,7 +42,8 @@ internal object Portable {
             put("chores", "id,memberId,title,points,dueDay,created,finished")
             put("redemptions", "id,memberId,title,price,created")
         }
-        if (format >= MAGIC) {
+        if (format >= MAGIC) put("planner_state", "name,body")
+        if (format >= V9) {
             put("entries", getValue("entries") + ",shoppingList,quantity,estimate,buyerId,expenseId")
             put("work_schedule", getValue("work_schedule") + ",times")
             put("family_members", getValue("family_members") + ",goal,goalPrice")
@@ -143,7 +145,7 @@ internal object Portable {
         withContext(Dispatchers.IO) {
             val input = DataInputStream(source)
             val format = input.readInt()
-            require(format == MAGIC || format == V8 || format == V7 || format == OLD_MAGIC || format == 0x4c484206)
+            require(format == MAGIC || format == V9 || format == V8 || format == V7 || format == OLD_MAGIC || format == 0x4c484206)
             val versions = mutableMapOf<String, String>()
             val records = Records(key(password, ByteArray(32).also { input.readFully(it) }), format)
             val raw = records.read(input)

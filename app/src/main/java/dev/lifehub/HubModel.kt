@@ -95,6 +95,34 @@ class HubModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
+    internal val mealSession = androidx.compose.runtime.mutableStateOf<MealSession?>(null)
+
+    internal fun forgetMenu(failed: (String) -> Unit) {
+        commit(failed) { db ->
+            db.planning().remove("menu")
+            mealSession.value = null
+            say("Меню, цены и запасы удалены. Списки покупок сохранены.")
+        }
+    }
+
+    internal fun saveMenu(body: Map<String,String>, list: String, items: List<Entry>, failed: (String) -> Unit, done: () -> Unit) {
+        commit(failed) { database ->
+            val saved = database.withTransaction {
+                val dao = database.entries()
+                if (items.isNotEmpty() && dao.hasShoppingList(list)) return@withTransaction false
+                database.planning().save("menu", body)
+                items.forEach {
+                    require(it.kind == "SHOPPING" && it.shoppingList == list && list.length <= 40)
+                    require(it.quantity.length <= 40 && it.title.length in 1..600)
+                    require(it.estimate == null || it.estimate in 1..999_999_999_999L)
+                    dao.insert(it)
+                }
+                true
+            }
+            if (saved) done() else failed("Список уже есть. Откройте его в покупках или выберите другую неделю.")
+        }
+    }
+
     fun capture(items: List<Entry>, source: CaptureDraft, done: () -> Unit = {}) {
         if (items.isEmpty() || draft.value != source || source.body.isBlank()) return
         commit { database ->

@@ -34,6 +34,7 @@ internal fun ShoppingBoard(
     val ready = bought.filter { it.expenseId !in expenses }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            MealButton(model, busy, choose)
             AssistChip({ naming = true }, { Text("+ Список") })
             FilterChip(current == null, { choose(null) }, { Text("Все") })
             lists.forEach { name ->

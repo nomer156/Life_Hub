@@ -11,8 +11,8 @@ android {
         applicationId = "dev.lifehub.alpha"
         minSdk = 26
         targetSdk = 37
-        versionCode = 10004
-        versionName = "1.0.0-beta.4"
+        versionCode = 10005
+        versionName = "1.0.0-beta.5"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose = true; buildConfig = true }
