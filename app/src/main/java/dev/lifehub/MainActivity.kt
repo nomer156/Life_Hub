@@ -265,7 +265,7 @@ private fun Routes(model: HubModel) {
                 }, ::back)
             return
         }
-        "areas" -> { Areas(areas, initialAssetId = assetId, initialFactId = factId, onPlan = { plannedAsset = it; createDay = LocalDate.now() }, documents = { id ->
+        "areas" -> { Areas(areas, database, initialAssetId = assetId, initialFactId = factId, onPlan = { plannedAsset = it; createDay = LocalDate.now() }, documents = { id ->
             val linked = details.filter { id in it.links.split(",") }
             val versions = library.filter { row -> linked.any { it.versionId == row.id } }
             versions.forEach { file ->

@@ -34,6 +34,7 @@ internal fun Section.icon() = when (this) {
 @Composable
 fun Areas(
     dao: AreaDao,
+    database: dev.lifehub.storage.LifeDatabase,
     initialAssetId: String? = null,
     initialFactId: String? = null,
     onPlan: (Asset) -> Unit,
@@ -170,6 +171,7 @@ fun Areas(
                 ObjectOverview(asset, rows, deltas, fuel) { edit = it }
                 documents(asset.id)
             }
+            if (finance) item { PaydayPanel(database,plans,facts) }
             if (finance) item {
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                     TextButton({ month = month.minusMonths(1) }, enabled = month > YearMonth.of(1900, 1)) { Text("←") }

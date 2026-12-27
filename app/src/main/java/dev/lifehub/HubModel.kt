@@ -99,7 +99,7 @@ class HubModel(private val app: Application) : AndroidViewModel(app) {
 
     internal fun forgetMenu(failed: (String) -> Unit) {
         commit(failed) { db ->
-            db.planning().remove("menu")
+            db.planning().removeMealHistory()
             mealSession.value = null
             say("Меню, цены и запасы удалены. Списки покупок сохранены.")
         }
@@ -111,6 +111,7 @@ class HubModel(private val app: Application) : AndroidViewModel(app) {
                 val dao = database.entries()
                 if (items.isNotEmpty() && dao.hasShoppingList(list)) return@withTransaction false
                 database.planning().save("menu", body)
+                database.planning().save("week/"+body.getValue("start"),body.filterKeys { it.startsWith("meal") })
                 items.forEach {
                     require(it.kind == "SHOPPING" && it.shoppingList == list && list.length <= 40)
                     require(it.quantity.length <= 40 && it.title.length in 1..600)

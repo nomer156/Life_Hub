@@ -44,7 +44,7 @@ internal fun MealPrices(
         }
         LazyColumn(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(6.dp)) {
             item {
-                Text("Цена за упаковку или килограмм. Остатки дома общие для всех сетей. «Нет в магазине» разрешает использовать только запас дома.",
+                Text("Цена за упаковку или килограмм. Остатки дома общие для всех сетей. «Не едим» убирает ингредиент из всех блюд. «Нет в магазине» разрешает только запас дома.",
                     style=MaterialTheme.typography.bodySmall,modifier=Modifier.padding(vertical=6.dp))
             }
             if (visible.isEmpty()) item { Text("В этой выборке ничего нет. Попробуйте другое название.") }
@@ -60,7 +60,8 @@ internal fun MealPrices(
                             Column(Modifier.weight(1f)) {
                                 Text(f.name,style=MaterialTheme.typography.titleMedium)
                                 Text(when {
-                                    choices[i].excluded -> "Исключено"
+                                    choices[i].banned -> "Не едим"
+                                    choices[i].excluded -> "Нет в магазине"
                                     q.price == null -> "Цена неизвестна"
                                     else -> rub(q.price)+" / ${q.size} ${f.unit} · "+q.title
                                 },style=MaterialTheme.typography.bodyMedium)
@@ -70,6 +71,12 @@ internal fun MealPrices(
                         }
                         if (expanded==i) {
                             Row(verticalAlignment=Alignment.CenterVertically) {
+                                Checkbox(choices[i].banned,{
+                                    if(it) fields["ban$i"]="1" else fields.remove("ban$i")
+                                })
+                                Text("Не едим")
+                            }
+                            Row(verticalAlignment=Alignment.CenterVertically) {
                                 Checkbox(choices[i].excluded,{
                                     if(it) fields[key+"off"]="1" else fields.remove(key+"off")
                                 })
@@ -78,7 +85,7 @@ internal fun MealPrices(
                             MealNumber("Есть дома, ${f.unit}",fields["stock$i"].orEmpty(),Modifier.fillMaxWidth(),6) {
                                 if (it.isEmpty()) fields.remove("stock$i") else fields["stock$i"]=it
                             }
-                            if (!choices[i].excluded) OfferEditor(f,key,fields,catalog[i].orEmpty(),q)
+                            if (!choices[i].excluded && !choices[i].banned) OfferEditor(f,key,fields,catalog[i].orEmpty(),q)
                         }
                     }
                 }

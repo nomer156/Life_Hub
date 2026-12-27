@@ -68,22 +68,30 @@ internal class ShiftCalendar(private val rule: WorkSchedule, private val overrid
             rule.holidays && holiday != null -> false
             else -> rule.pattern[index] == '1'
         }
-        return ShiftDay(working, holiday, manual != null, if (working) slots[index] else null)
+        val special = overrides[day]?.times.orEmpty()
+        val window = when {
+            !working -> null
+            special.isNotEmpty() -> ShiftWindow(java.time.LocalTime.parse(special.take(5)), java.time.LocalTime.parse(special.takeLast(5)))
+            else -> slots[index]
+        }
+        return ShiftDay(working, holiday, manual != null, window)
     }
 }
 
 @Composable
 internal fun DayOptions(
-    date: LocalDate, state: ShiftDay, dismiss: () -> Unit, save: suspend (String?) -> Unit,
+    date: LocalDate, state: ShiftDay, dismiss: () -> Unit, save: suspend (String?,String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
+    var interval by remember(date) { mutableStateOf(WorkSchedule(anchor=date.toEpochDay(),pattern="1",
+        times=state.window?.encode().orEmpty())) }
     fun choose(status: String?) {
         if (busy) return
         busy = true
         scope.launch {
-            try { save(status); dismiss() }
+            try { save(status,if(status=="WORK") interval.times else ""); dismiss() }
             catch (e: CancellationException) { throw e }
             catch (_: Exception) { failed = true }
             finally { busy = false }
@@ -96,11 +104,12 @@ internal fun DayOptions(
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(state.label)
                 Text("Изменится только этот день. Цикл смен сохранится.", style = MaterialTheme.typography.bodyMedium)
-                listOf("WORK" to "Рабочий день", "OFF" to "Выходной", "HOLIDAY" to "Праздник").forEach { (id, label) ->
+                ShiftTimesEditor(interval, !busy) { interval=it }
+                listOf("WORK" to if (interval.times.isEmpty()) "Рабочий день" else "Работа · "+interval.windows().first()?.label, "OFF" to "Выходной", "HOLIDAY" to "Праздник").forEach { (id, label) ->
                     OutlinedButton({ choose(id) }, Modifier.fillMaxWidth(), enabled = !busy) { Text(label) }
                 }
                 if (state.manual) TextButton({ choose(null) }, enabled = !busy) { Text("Вернуть по графику") }
-                if (failed) Text("Не удалось сохранить день. Повторите.", color = MaterialTheme.colorScheme.error)
+                if (failed) Text("Проверьте пересечение с соседними сменами и повторите.", color = MaterialTheme.colorScheme.error)
             }
         },
         confirmButton = { TextButton(dismiss, enabled = !busy) { Text("Отмена") } }
@@ -169,7 +178,7 @@ internal fun WorkOptions(
                 Text(if (current.holidays) "Ручные изменения отдельных дат останутся в силе."
                     else "Праздники подсвечены. Смены идут по циклу, кроме дней, изменённых вручную.",
                     style = MaterialTheme.typography.bodySmall)
-                if (failed) Text("Не удалось сохранить график. Повторите.", color = MaterialTheme.colorScheme.error)
+                if (failed) Text("Проверьте пересечение с отдельными сменами и повторите.", color = MaterialTheme.colorScheme.error)
             }
         },
         confirmButton = { Button({
@@ -223,5 +232,23 @@ private fun CycleEditor(pattern: String, enabled: Boolean, applied: (Boolean) ->
                 }
             }
         }
+    }
+}
+internal fun validOverride(status:String,times:String):Boolean =
+    status in setOf("WORK","OFF","HOLIDAY") &&
+        (times.isEmpty() || (status=="WORK" && times!="-" && validShiftTimes("1",times)))
+
+internal fun compatibleOverrides(rule:WorkSchedule, overrides:List<DayOverride>):Boolean {
+    if(overrides.none { it.times.isNotEmpty() }) return true
+    val calendar=ShiftCalendar(rule,overrides.associateBy { it.day })
+    fun fits(date:LocalDate):Boolean {
+        val prior=calendar.day(date).window ?: return true
+        if(!prior.overnight) return true
+        val next=calendar.day(date.plusDays(1)).window ?: return true
+        return prior.end<=next.start
+    }
+    return overrides.filter { it.times.isNotEmpty() }.all {
+        val date=LocalDate.ofEpochDay(it.day)
+        fits(date.minusDays(1)) && fits(date)
     }
 }

@@ -82,3 +82,12 @@ IDEAS.md, IDEAS_HOME.md и REUSE.md — банк идей и варианты п
 
 ## 27.12.2026 · Меню и каталоги · 1.0.0-beta.5
 MEALS.md, app/src/main/assets/*_official.tsv, MealCatalog, MealEngine, MealPlanner, MealPrices. PlannerState — поля расчётов в SQLCipher и LHB 10. Сценарий запускается из ShoppingBoard, транзакция в HubModel.
+
+## 27.12.2026 · Финансы · бюджет до зарплаты
+PAYDAY.md, areas/Payday.kt и PaydayPanel.kt. Используются факты, MoneyPlan, покупки и план payday через storage/PlannerState.kt.
+
+## 27.12.2026 · График, прогноз и выплаты
+planner/ShiftPay.kt, WagePanel.kt, ShiftCalendar, DayOverride.times, миграция и схема 11, WORK_CALENDAR.md, SERVICE_PATTERNS.md.
+
+## 27.12.2026 · Недельные планы · 1.0.0-beta.6
+SavedWeeks.kt и PlannerStateDao.weeks, MEALS.md. История по дате начала не меняет цены и остатки. В SERVICE_PATTERNS.md зафиксированы первоисточники и пределы сопоставления.

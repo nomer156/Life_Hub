@@ -73,9 +73,9 @@ fun Planner(
     var options by remember { mutableStateOf(false) }
     var editDay by remember { mutableStateOf(false) }
     if (options) WorkOptions(rule, date, { options = false }) { dao.saveSchedule(it) }
-    if (editDay) DayOptions(date, days.getValue(date), { editDay = false }) { status ->
+    if (editDay) DayOptions(date, days.getValue(date), { editDay = false }) { status,times ->
         if (status == null) dao.clearOverride(epoch)
-        else dao.setOverride(DayOverride(day = epoch, status = status))
+        else dao.setOverride(DayOverride(day = epoch, status = status, times = times))
     }
     val groups = remember(rows, now.zone) { rows.groupBy { it.calendarDate(now.zone) } }
     val due = remember(dates) { dates.groupBy { it.date } }
@@ -102,6 +102,7 @@ fun Planner(
                 }
             }
         }
+        item { WagePanel(db,shiftsByDate,month,now) }
         if (next != null) item {
             OutlinedCard(onClick = { epoch = next.day.toEpochDay() }, modifier = Modifier.fillMaxWidth()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {

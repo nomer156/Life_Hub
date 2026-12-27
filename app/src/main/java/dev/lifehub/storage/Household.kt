@@ -11,7 +11,8 @@ data class WorkSchedule(@PrimaryKey val id: Int = 1, val anchor: Long, val patte
     @ColumnInfo(defaultValue = "''") val times: String = "")
 
 @Entity(tableName = "day_overrides")
-data class DayOverride(@PrimaryKey val day: Long, val status: String)
+data class DayOverride(@PrimaryKey val day: Long, val status: String,
+    @ColumnInfo(defaultValue = "''") val times: String = "")
 
 @Entity(tableName = "family_members")
 data class FamilyMember(@PrimaryKey val id: String = UUID.randomUUID().toString(), val name: String, val archived: Boolean = false,
@@ -40,16 +41,35 @@ abstract class HouseholdDao {
     @Upsert protected abstract suspend fun writeSchedule(value: WorkSchedule)
     @Upsert protected abstract suspend fun writeOverride(value: DayOverride)
     @Query("DELETE FROM day_overrides WHERE day=:day")
-    abstract suspend fun clearOverride(day: Long)
-    suspend fun saveSchedule(value: WorkSchedule) {
+    protected abstract suspend fun deleteOverride(day: Long)
+    @Query("SELECT * FROM work_schedule WHERE id=1")
+    protected abstract suspend fun currentSchedule():WorkSchedule?
+    @Query("SELECT * FROM day_overrides")
+    protected abstract suspend fun currentOverrides():List<DayOverride>
+
+    private suspend fun checkNeighbours() {
+        val rule=currentSchedule() ?: dev.lifehub.planner.weekdaySchedule(LocalDate.now())
+        require(dev.lifehub.planner.compatibleOverrides(rule,currentOverrides())) { "overlap" }
+    }
+    @Transaction
+    open suspend fun clearOverride(day: Long) {
+        deleteOverride(day)
+        checkNeighbours()
+    }
+    @Transaction
+    open suspend fun saveSchedule(value: WorkSchedule) {
         require(value.id == 1 && validDay(value.anchor) && value.pattern.length in 1..366 &&
             value.pattern.all { it == '0' || it == '1' })
         require(dev.lifehub.planner.validShiftTimes(value.pattern, value.times))
         writeSchedule(value)
+        checkNeighbours()
     }
-    suspend fun setOverride(value: DayOverride) {
+    @Transaction
+    open suspend fun setOverride(value: DayOverride) {
         require(validDay(value.day) && value.status in setOf("WORK", "OFF", "HOLIDAY"))
+        require(dev.lifehub.planner.validOverride(value.status, value.times))
         writeOverride(value)
+        checkNeighbours()
     }
 
     @Query("SELECT * FROM family_members ORDER BY archived, name")

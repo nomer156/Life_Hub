@@ -43,7 +43,7 @@ internal fun MealButton(model: HubModel, busy: Boolean, choose: (String?) -> Uni
         catch (_: Exception) { session = null; model.say("Не удалось открыть меню и цены") }
     }
     data?.let { saved ->
-        PlanWindow(working,saved,catalogs,busy,{ session=null },model::forgetMenu) { values,list,items,fail ->
+        PlanWindow(working,requireNotNull(model.db).planning(),saved,catalogs,busy,{ session=null },model::forgetMenu) { values,list,items,fail ->
             model.saveMenu(values,list,items,fail) {
                 if (items.isNotEmpty()) choose(list)
                 session = null
@@ -57,7 +57,7 @@ private val dateFormat = DateTimeFormatter.ofPattern("dd.MM.yyyy")
 private val dayLabel = DateTimeFormatter.ofPattern("EEEE, dd.MM",java.util.Locale.forLanguageTag("ru"))
 
 @Composable
-private fun PlanWindow(session:MealSession, saved: Map<String,String>, catalogs: List<Catalog>, busy: Boolean, close: () -> Unit,
+private fun PlanWindow(session:MealSession, dao:dev.lifehub.storage.PlannerStateDao, saved: Map<String,String>, catalogs: List<Catalog>, busy: Boolean, close: () -> Unit,
                     forget: ((String)->Unit)->Unit,
                     save: (Map<String,String>, String, List<Entry>, (String) -> Unit) -> Unit) {
     val today = remember { LocalDate.now() }
@@ -91,10 +91,10 @@ private fun PlanWindow(session:MealSession, saved: Map<String,String>, catalogs:
     val amounts = quantities(meals,people)
     val bills = prices.map { bill(meals,people,it,stock) }
     val result = bills[shopIndex]
-    val excluded = result.unavailable
+    val excluded = result.unavailable || meals.any { d -> d.parts.keys.any { selected[it].banned } }
     fun go(n:Int,item:Int?=null) { error=""; page=n; focus=item }
     fun generate() {
-        val next = menu(people,budget,selected,stock,seed++,meals)
+        val next = menu(people,budget,selected,stock,seed++,meals,fields["batch"]?.toInt() ?: 1)
         if (next.isEmpty()) {
             error="Недостаточно блюд. Разрешите часть продуктов на вкладке «Цены»."
         } else {
@@ -105,7 +105,7 @@ private fun PlanWindow(session:MealSession, saved: Map<String,String>, catalogs:
     fun persist(buy:Boolean) {
         val entries = if (!buy) emptyList() else result.buying.map { line ->
             val f = foods[line.index]
-            val name = if (line.offer.url.isBlank()) f.name else f.name+" · "+line.offer.title
+            val name = if (line.offer.url.isBlank()) f.name else if(line.offer.title.startsWith(f.name,true)) line.offer.title else f.name+" · "+line.offer.title
             Entry(title=name,kind="SHOPPING",shoppingList=list,quantity=line.quantity,estimate=line.cost)
         }
         save(fields.toMap(),list,entries) { error=it }
@@ -158,8 +158,19 @@ private fun PlanWindow(session:MealSession, saved: Map<String,String>, catalogs:
                                     TextButton({fields["start"]=d.toString()}) { Text(label) }
                                 }
                             }
-                            if(saved.isNotEmpty()) TextButton({removing=true}) { Text("Удалить сохранённый план") }
-                            Text("На каждый день — завтрак, обед и ужин. Вода и соль не включены. В ценах можно указать остатки и исключить продукты. Сохранение заменяет предыдущий план. Уже созданные списки остаются.")
+                            Text("Один обед готовим на",style=MaterialTheme.typography.titleMedium)
+                            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                                listOf("1 день","2 дня","3 дня").forEachIndexed { index,label ->
+                                    val count=(index+1).toString()
+                                    FilterChip((fields["batch"] ?: "1")==count,{fields["batch"]=count},{Text(label)})
+                                }
+                            }
+                            SavedWeeks(dao,valid) { previous ->
+                                fields.putAll(previous)
+                                go(2)
+                            }
+                            if(saved.isNotEmpty()) TextButton({removing=true}) { Text("Удалить все планы и запасы") }
+                            Text("На каждый день — завтрак, обед и ужин. Вода и соль не включены. В ценах можно указать остатки и исключить продукты. Сохраняется одна версия на каждую дату начала. Уже созданные списки остаются.")
                         }
                         1 -> MealPrices(catalogs[shopIndex],prefix(shopIndex),fields,selected,amounts,focus,Modifier.weight(1f))
                         2 -> MealDays(meals,people,start,selected,stock,amounts,Modifier.weight(1f)) { i,dish ->
@@ -192,8 +203,8 @@ private fun PlanWindow(session:MealSession, saved: Map<String,String>, catalogs:
                 }
             }
         }
-        if(removing) AlertDialog({removing=false},title={Text("Удалить план и запасы?")},
-            text={Text("Меню и свои цены для всех сетей будут удалены вместе с остатками. Покупки и расходы сохранятся.")},
+        if(removing) AlertDialog({removing=false},title={Text("Удалить все планы и запасы?")},
+            text={Text("Все недели и свои цены для всех сетей будут удалены вместе с остатками. Покупки и расходы сохранятся.")},
             confirmButton={TextButton({removing=false;forget {error=it}},enabled= !busy) {Text("Удалить")}},
             dismissButton={TextButton({removing=false}) {Text("Отмена")}})
         if(confirm) AlertDialog({confirm=false},title={Text("Закрыть без сохранения?")},
@@ -218,7 +229,7 @@ private fun MealDays(meals:List<Dish>,people:Int,start:LocalDate,prices:List<Pro
                         val index=day*3+j
                         val meal=meals[index]
                         var details by remember(meal) { mutableStateOf(false) }
-                        val excluded=meal.parts.keys.any { prices[it].excluded && amounts[it] > stock[it] }
+                        val excluded=meal.parts.keys.any { prices[it].banned || prices[it].excluded && amounts[it] > stock[it] }
                         Text(listOf("Завтрак","Обед","Ужин")[j]+" · "+meal.name,
                             Modifier.fillMaxWidth().clickable { details= !details }.padding(vertical=11.dp),
                             color=if(excluded) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
@@ -232,7 +243,7 @@ private fun MealDays(meals:List<Dish>,people:Int,start:LocalDate,prices:List<Pro
         }
     }
     swap?.let { i ->
-        val variants=mealChoices(i).filter { d -> meals[i]!=d && d.parts.none { (id,n) -> prices[id].excluded && amounts[id]+people*(n-(meals[i].parts[id] ?: 0)) > stock[id] } }
+        val variants=mealChoices(i).filter { d -> meals[i]!=d && d.parts.none { (id,n) -> prices[id].banned || prices[id].excluded && amounts[id]+people*(n-(meals[i].parts[id] ?: 0)) > stock[id] } }
         AlertDialog({swap=null},title={Text("Вместо «${meals[i].name}»")},text={
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 if(variants.isEmpty()) Text("Нет других блюд с доступными продуктами")

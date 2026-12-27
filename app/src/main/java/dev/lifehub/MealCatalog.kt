@@ -42,7 +42,7 @@ internal fun choices(catalog: Catalog, prefix: String, fields: Map<String,String
             selected != null -> found.filter { it.code() == selected }
             else -> found
         }
-        ProductChoice(offers.ifEmpty { listOf(Offer(f.pack,null,"Нет цены")) }, fields[key+"off"] == "1")
+        ProductChoice(offers.ifEmpty { listOf(Offer(f.pack,null,"Нет цены")) }, fields[key+"off"] == "1", fields["ban$i"]=="1")
     }
 
 private val itemField = Regex("""[01]\.[012]\.(\d{1,2})\.(pick|size|price|off|weight)""")
@@ -56,6 +56,8 @@ internal fun validateMealPlan(fields: Map<String,String>) {
         when {
             key in setOf("shop","zone","budget","people","start") -> Unit
             key.startsWith("meal") -> require(key.drop(4).toInt() in 0..20)
+            key=="batch" -> require(value in setOf("1","2","3"))
+            key.startsWith("ban") -> require(key.drop(3).toInt() in foods.indices && value=="1")
             key.startsWith("stock") -> require(key.drop(5).toInt() in foods.indices && value.toInt() in 0..999999)
             else -> {
                 val match = requireNotNull(itemField.matchEntire(key))

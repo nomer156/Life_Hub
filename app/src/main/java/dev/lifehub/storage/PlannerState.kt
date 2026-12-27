@@ -16,7 +16,9 @@ data class PlannerState(@PrimaryKey val name: String, val body: String) {
         }
         when (name) {
             "menu" -> dev.lifehub.validateMealPlan(fields)
-            else -> error("Unknown planner")
+            "payday" -> dev.lifehub.areas.PaydayPlan.read(fields)
+            "rate" -> dev.lifehub.planner.PayRate.read(fields)
+            else -> dev.lifehub.validateSavedWeek(name,fields)
         }
         return fields
     }
@@ -32,6 +34,12 @@ abstract class PlannerStateDao {
 
     @Query("DELETE FROM planner_state WHERE name=:name")
     abstract suspend fun remove(name: String)
+
+    @Query("SELECT name FROM planner_state WHERE name LIKE 'week/%' ORDER BY name DESC")
+    abstract fun weeks(): Flow<List<String>>
+
+    @Query("DELETE FROM planner_state WHERE name='menu' OR name LIKE 'week/%'")
+    abstract suspend fun removeMealHistory()
 
     @Upsert
     protected abstract suspend fun put(row: PlannerState)

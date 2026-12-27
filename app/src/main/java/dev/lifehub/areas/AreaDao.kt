@@ -91,6 +91,20 @@ abstract class AreaDao {
         return true
     }
 
+    @Query("SELECT * FROM area_facts WHERE preset='INCOME' AND deleted=0 AND track IN (:advance,:salary)")
+    abstract fun wages(advance:String, salary:String):Flow<List<AreaFact>>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM area_facts WHERE preset='INCOME' AND deleted=0 AND track=:track)")
+    protected abstract suspend fun wageRecorded(track:String):Boolean
+
+    @Transaction
+    open suspend fun postWage(fact:AreaFact):Boolean {
+        require(fact.preset=="INCOME" && validWageKey(fact.track))
+        if(wageRecorded(fact.track)) return false
+        save(fact)
+        return true
+    }
+
     @Query("SELECT * FROM area_assets ORDER BY title, id")
     abstract fun observeAssets(): Flow<List<Asset>>
 
@@ -166,4 +180,11 @@ fun addPlansAndTracking(sql: SupportSQLiteDatabase) {
     sql.execSQL("ALTER TABLE area_facts ADD COLUMN fullTank INTEGER NOT NULL DEFAULT 0")
     sql.execSQL("ALTER TABLE area_facts ADD COLUMN planId TEXT")
     sql.execSQL("ALTER TABLE area_facts ADD COLUMN occurrence INTEGER")
+}
+
+internal fun validWageKey(value:String):Boolean {
+    val parts=value.split(':')
+    if (parts.size!=3 || parts.first()!="wage" || parts.last() !in setOf("advance","salary")) return false
+    val month=runCatching { java.time.YearMonth.parse(parts[1]) }.getOrNull() ?: return false
+    return month.year in 1900..9999 && month.toString()==parts[1]
 }

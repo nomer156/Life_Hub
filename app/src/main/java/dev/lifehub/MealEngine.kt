@@ -150,7 +150,7 @@ internal data class Offer(
     }
 }
 
-internal data class ProductChoice(val options: List<Offer>, val excluded: Boolean) {
+internal data class ProductChoice(val options: List<Offer>, val excluded: Boolean,val banned:Boolean) {
     fun best(amount: Int) = options.minBy { it.cost(amount) ?: Long.MAX_VALUE }
 }
 
@@ -188,14 +188,22 @@ internal fun bill(meals: List<Dish>, people: Int, prices: List<ProductChoice>, s
 private data class Week(val dishes: List<Dish>, val unknown: Int, val cost: Long, val variety: Int)
 
 // Compare complete baskets first. Price the whole week together so an opened pack is reused.
-internal fun menu(people: Int, budget: Long, prices: List<ProductChoice>, stock: List<Int>, seed: Int, previous: List<Dish> = emptyList()): List<Dish> {
+internal fun menu(people: Int, budget: Long, prices: List<ProductChoice>, stock: List<Int>, seed: Int, previous: List<Dish> = emptyList(), batch:Int=1): List<Dish> {
     val random = Random(seed)
     val options = mutableListOf<Week>()
     fun candidate(morning: List<Dish>, main: List<Dish>, b: Int, m: Int) {
         val nb = minOf(b,morning.size)
         val nm = minOf(m,main.size)
         val dishes = List(21) { i ->
-            if (i%3 == 0) morning[(i/3)%nb] else main[(i/3*2 + i%3-1)%nm]
+            val day=i/3
+            val lunch=day/batch
+            val lunchCount=(7+batch-1)/batch
+            val dinner=(lunchCount+day)%nm
+            when (i%3) {
+                0 -> morning[day%nb]
+                1 -> main[lunch%nm]
+                else -> main[if (dinner == lunch%nm) (dinner+1)%nm else dinner]
+            }
         }
         var unknown = 0
         var cost = 0L
@@ -207,10 +215,10 @@ internal fun menu(people: Int, budget: Long, prices: List<ProductChoice>, stock:
                 if (value == null) unknown++ else cost += value
             }
         }
-        options.add(Week(dishes, unknown, cost, nb + nm))
+        options.add(Week(dishes, unknown, cost, dishes.distinctBy { it.name }.size))
     }
     fun ranked(pool: List<Dish>) = pool.filter { dish ->
-        dish.parts.none { (i,n) -> prices[i].excluded && stock[i] < n * people }
+        dish.parts.none { (i,n) -> prices[i].banned || prices[i].excluded && stock[i] < n * people }
     }.shuffled(random).sortedBy { dish ->
         dish.parts.entries.sumOf { (i, amount) ->
             val need = (amount * people * 2 - stock[i]).coerceAtLeast(0)

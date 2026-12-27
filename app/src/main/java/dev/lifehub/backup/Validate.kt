@@ -22,7 +22,7 @@ internal fun validateRow(table: String, data: Array<Any?>, files: Map<String, St
             if (data.size == 5) require(dev.lifehub.planner.validShiftTimes(text(2), text(4)))
         }
         "day_overrides" -> {
-            require(dev.lifehub.storage.validDay(number(0)) && text(1) in setOf("WORK", "OFF", "HOLIDAY"))
+            require(dev.lifehub.storage.validDay(number(0)) && dev.lifehub.planner.validOverride(text(1),if (data.size==3) text(2) else ""))
         }
         "family_members" -> {
             validText(1, 40)
@@ -96,6 +96,9 @@ internal fun validateRow(table: String, data: Array<Any?>, files: Map<String, St
             if (data[8] != null) require(data[6] != null)
             if (data.size == 19) {
                 require(text(12).length <= 60 && text(13).length <= 80)
+                if (tool == Tool.INCOME && text(13).startsWith("wage:")) {
+                    require(validWageKey(text(13)) && data[5]!=null && data[1]==null && data[17]==null)
+                }
                 if (data[14] != null) require(LocalDate.ofEpochDay(number(14)).year in 1900..9999)
                 if (data[15] != null) require(number(15) in 0L..999_999_999L)
                 flag(16)

@@ -22,7 +22,8 @@ internal object Portable {
     private const val V7 = 0x4c484207
     private const val V8 = 0x4c484208
     private const val V9 = 0x4c484209
-    private const val MAGIC = 0x4c48420a
+    private const val V10 = 0x4c48420a
+    private const val MAGIC = 0x4c48420b
     private const val LIMIT = 12 * 1024 * 1024
     private fun tables(format: Int) = linkedMapOf(
         "entries" to ("id,title,kind,createdAt,dueAt,completed,day,snoozeAt" + if (format >= V7) ",assetId" else ""),
@@ -37,12 +38,12 @@ internal object Portable {
         }
         if (format >= V8) {
             put("work_schedule", "id,anchor,pattern,holidays")
-            put("day_overrides", "day,status")
+            put("day_overrides", if (format>=MAGIC) "day,status,times" else "day,status")
             put("family_members", "id,name,archived")
             put("chores", "id,memberId,title,points,dueDay,created,finished")
             put("redemptions", "id,memberId,title,price,created")
         }
-        if (format >= MAGIC) put("planner_state", "name,body")
+        if (format >= V10) put("planner_state", "name,body")
         if (format >= V9) {
             put("entries", getValue("entries") + ",shoppingList,quantity,estimate,buyerId,expenseId")
             put("work_schedule", getValue("work_schedule") + ",times")
@@ -145,7 +146,7 @@ internal object Portable {
         withContext(Dispatchers.IO) {
             val input = DataInputStream(source)
             val format = input.readInt()
-            require(format == MAGIC || format == V9 || format == V8 || format == V7 || format == OLD_MAGIC || format == 0x4c484206)
+            require(format == MAGIC || format == V10 || format == V9 || format == V8 || format == V7 || format == OLD_MAGIC || format == 0x4c484206)
             val versions = mutableMapOf<String, String>()
             val records = Records(key(password, ByteArray(32).also { input.readFully(it) }), format)
             val raw = records.read(input)
@@ -197,6 +198,7 @@ internal object Portable {
                         // A deleted receipt has no live expense in a portable snapshot.
                         sql.execSQL("UPDATE entries SET expenseId=NULL WHERE expenseId IS NOT NULL AND expenseId NOT IN (SELECT id FROM area_facts WHERE preset='EXPENSE' AND deleted=0)")
                         for (query in listOf(
+                            "SELECT 1 FROM area_facts WHERE preset='INCOME' AND track LIKE 'wage:%' GROUP BY track HAVING count(*)>1",
                             "SELECT 1 FROM entries WHERE assetId IS NOT NULL AND assetId NOT IN (SELECT id FROM area_assets)",
                             "SELECT 1 FROM area_facts WHERE planId IS NOT NULL AND planId NOT IN (SELECT id FROM money_plans)"
                         )) sql.query(query).use { check(!it.moveToFirst()) }
@@ -206,6 +208,18 @@ internal object Portable {
                         ) GROUP BY memberId HAVING SUM(delta) < 0 LIMIT 1""").use { require(!it.moveToFirst()) }
                         sql.query("""SELECT 1 FROM chores c JOIN family_members f ON c.memberId=f.id
                             WHERE c.finished IS NULL AND f.archived=1 LIMIT 1""").use { require(!it.moveToFirst()) }
+                        if(format>=MAGIC) {
+                            val rule=sql.query("SELECT anchor,pattern,holidays,times FROM work_schedule WHERE id=1").use {
+                                if(it.moveToFirst()) dev.lifehub.storage.WorkSchedule(1,it.getLong(0),it.getString(1),it.getInt(2)==1,it.getString(3))
+                                else dev.lifehub.planner.weekdaySchedule(java.time.LocalDate.now())
+                            }
+                            val exceptions=buildList {
+                                sql.query("SELECT day,status,times FROM day_overrides").use {
+                                    while(it.moveToNext()) add(dev.lifehub.storage.DayOverride(it.getLong(0),it.getString(1),it.getString(2)))
+                                }
+                            }
+                            require(dev.lifehub.planner.compatibleOverrides(rule,exceptions))
+                        }
                         sql.execSQL("INSERT INTO restore_receipt VALUES (?, ?)", arrayOf<Any>(token, count))
                     })
                 })
