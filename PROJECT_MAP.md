@@ -76,3 +76,6 @@ planner/WorkCalendar и RussianHolidays, WORK_CALENDAR.md, ShoppingNotes.kt, fam
 
 ## 27.12.2026 · Покупки, цели, часы и сводки · 1.0.0-beta.4
 ProductEditor и ShoppingBoard отвечают за списки и чек. HubModel.checkout привязывает позиции к одной операции. areas/Overview показывает сводки. archive/ArchiveFilters и PageControls помогают найти и открыть версию. planner/ShiftTimes и ShiftTimesEditor задают часы смен. Схема 9 включает данные покупок, интервалы и цели.
+
+## 27.12.2026 · Бесплатные сценарии и инструменты
+IDEAS.md, IDEAS_HOME.md и REUSE.md — банк идей и варианты повторного использования. ROLES.md, .codex/agents, .codex/config.toml и .agents/skills/service-parity — рабочая конфигурация проекта.

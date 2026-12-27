@@ -1,3 +1,5 @@
+> Действует решение владельца от 27.12.2026 в DECISIONS.md. Все функции бесплатны, прежняя модель Plus и условия оплаты ниже имеют историческое значение. Приватность LOCAL_ONLY сохраняется. Межустройственный обмен отдельно не разрешён. Статус разработки см. в конце HANDOFF.md.
+
 # Архитектура native v0.3 — проект, не реализовано
 ## ADR-001: платформа
 Android-first, Kotlin + Jetpack Compose, Material 3, Android Studio, Gradle Kotlin DSL, Gradle Wrapper, JDK согласно AGP; version catalog libs.versions.toml, Kotlin coroutines/Flow, ViewModel/UDF, Room + SQLite, DataStore, Hilt или ручной DI (решить после спайка), WorkManager. SQLCipher — кандидат для шифрования всей БД, проверить совместимость с Room и лицензию, производительность/миграции. Android Keystore для обёртывания ключей. Предложенный minSdk 26; targetSdk и стабильные версии SDK/AGP/Kotlin выбрать и закрепить при старте по актуальным требованиям каналов, не выдумывать будущие версии. Flutter рассмотрен, не выбран: платформенные API — ядро проекта. iOS не в MVP, domain без Android для возможного KMP. HTML не production.

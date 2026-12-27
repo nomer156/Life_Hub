@@ -1,0 +1,15 @@
+[agents]
+max_threads = 4
+max_depth = 1
+
+[mcp_servers.lifehub_git]
+command = 'S:\Projects\Life Hub\.tools\bin\mcp-server-git.exe'
+args = ['--repository', 'S:\Projects\Life Hub', '--transport', 'stdio']
+enabled_tools = ["git_status", "git_diff_unstaged", "git_diff_staged", "git_diff", "git_log", "git_show"]
+required = false
+
+[mcp_servers.lifehub_git.env]
+TEMP = 'S:\Projects\Life Hub\.tools\tmp'
+TMP = 'S:\Projects\Life Hub\.tools\tmp'
+PYTHONDONTWRITEBYTECODE = "1"
+GIT_OPTIONAL_LOCKS = "0"
