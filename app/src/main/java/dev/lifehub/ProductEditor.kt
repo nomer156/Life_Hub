@@ -28,8 +28,12 @@ internal fun ProductEditor(
     val price = decimal(estimate, 2)
     val invalid = estimate.isNotBlank() && (price == null || price !in 1..999_999_999_999L)
     val canSave = !saving && title.isNotBlank() && !invalid
+    val matching=title.trim()==row.title && quantity.trim()==row.quantity
+    val food=row.foodIndex?.takeIf { matching }
+    val units=row.foodUnits?.takeIf { matching }
     fun result() = row.copy(title = title.trim(), quantity = quantity.trim(), estimate = price,
-        shoppingList = list.trim().takeUnless { it.equals("Основной", true) }.orEmpty(), buyerId = buyer)
+        shoppingList = list.trim().takeUnless { it.equals("Основной", true) }.orEmpty(), buyerId = buyer,
+        foodIndex=food,foodUnits=units,stocked=row.stocked && food!=null)
     if (deleting) AlertDialog({ deleting = false }, title = { Text("Удалить товар?") },
         text = { Text(failure ?: if (receipt == null) row.title else "Запись о расходе останется в финансах.") },
         confirmButton = { TextButton({ save(null) }, enabled = !saving) { Text("Удалить") } },
@@ -38,6 +42,8 @@ internal fun ProductEditor(
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(title, { title = it.take(600) }, label = { Text("Что купить") }, maxLines = 4)
+                if(row.stocked) Text("Покупка уже добавлена в запасы. Правка товара не меняет остаток.")
+                else if(row.foodIndex!=null && !matching) Text("После правки названия или количества пополните запасы вручную.")
                 OutlinedTextField(quantity, { quantity = it.take(40) }, label = { Text("Количество · 2 шт, 500 г") }, singleLine = true)
                 OutlinedTextField(estimate, { estimate = it.take(15) }, label = { Text("Сумма за всё, ₽") },
                     singleLine = true, isError = invalid, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
@@ -63,7 +69,7 @@ internal fun ProductEditor(
                 }
                 if (row.completed) OutlinedButton({
                     repeat(result().copy(id = UUID.randomUUID().toString(), completed = false,
-                        createdAt = System.currentTimeMillis(), expenseId = null,
+                        createdAt = System.currentTimeMillis(), expenseId = null, stocked=false,
                         buyerId = buyer?.takeIf { id -> people.any { it.id == id && !it.archived } }))
                 }, enabled = canSave) { Text("Купить снова") }
                 TextButton({ deleting = true }, enabled = !saving) { Text("Удалить товар", color = MaterialTheme.colorScheme.error) }

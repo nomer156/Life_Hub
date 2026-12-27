@@ -35,6 +35,7 @@ internal fun ShoppingBoard(
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             MealButton(model, busy, choose)
+            PantryButton(model,busy)
             AssistChip({ naming = true }, { Text("+ Список") })
             FilterChip(current == null, { choose(null) }, { Text("Все") })
             lists.forEach { name ->
@@ -84,6 +85,8 @@ private fun ReceiptDialog(items: List<Entry>, current: String?, model: HubModel,
     val chosen = remember { mutableStateListOf<String>() }
     val ids = chosen.toHashSet()
     val selected = items.filter { it.id in ids }
+    var toStock by remember { mutableStateOf(false) }
+    val eligible=selected.count { it.canStock() }
     val total = selected.sumOf { it.estimate ?: 0L }
     var value by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
@@ -95,6 +98,13 @@ private fun ReceiptDialog(items: List<Entry>, current: String?, model: HubModel,
             OutlinedTextField(value, { value = it.take(15) }, label = { Text("Итого по чеку, ₽") }, singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
             if (total > 0) TextButton({ value = formatValue(total, 2) }) { Text("Взять оценку · " + rub(total)) }
+            if(eligible>0) {
+                Row(Modifier.fillMaxWidth().clickable { toStock= !toStock },verticalAlignment=Alignment.CenterVertically) {
+                    Checkbox(toStock,null,Modifier.padding(10.dp))
+                    Text("Пополнить запасы · $eligible из ${selected.size}")
+                }
+                if(toStock) Text("Берём количество из списка. Проверьте вес. При объединении партий сохранится прежний срок.",style=MaterialTheme.typography.bodySmall)
+            }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             TextButton({
                 if (chosen.size == items.size) chosen.clear()
@@ -112,7 +122,7 @@ private fun ReceiptDialog(items: List<Entry>, current: String?, model: HubModel,
             }
         }
     }, confirmButton = {
-        Button({ model.checkout(selected, requireNotNull(amount), name, { error = it }, close) },
+        Button({ model.checkout(selected, requireNotNull(amount), name, toStock && eligible>0, { error = it }, close) },
             enabled = !busy && selected.isNotEmpty() && name.isNotBlank() && amount != null && amount in 1..999_999_999_999L) {
             Text("Записать · ${chosen.size}")
         }

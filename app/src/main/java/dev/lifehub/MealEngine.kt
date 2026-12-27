@@ -188,13 +188,14 @@ internal fun bill(meals: List<Dish>, people: Int, prices: List<ProductChoice>, s
 private data class Week(val dishes: List<Dish>, val unknown: Int, val cost: Long, val variety: Int)
 
 // Compare complete baskets first. Price the whole week together so an opened pack is reused.
-internal fun menu(people: Int, budget: Long, prices: List<ProductChoice>, stock: List<Int>, seed: Int, previous: List<Dish> = emptyList(), batch:Int=1): List<Dish> {
+internal fun menu(people: Int, budget: Long, prices: List<ProductChoice>, stock: List<Int>, seed: Int, previous: List<Dish> = emptyList(), batch:Int=1, cooked:Set<Int> = emptySet(), until:List<Int> = List(foods.size){7}): List<Dish> {
     val random = Random(seed)
     val options = mutableListOf<Week>()
     fun candidate(morning: List<Dish>, main: List<Dish>, b: Int, m: Int) {
         val nb = minOf(b,morning.size)
         val nm = minOf(m,main.size)
         val dishes = List(21) { i ->
+            if (i in cooked) return@List previous[i]
             val day=i/3
             val lunch=day/batch
             val lunchCount=(7+batch-1)/batch
@@ -207,8 +208,9 @@ internal fun menu(people: Int, budget: Long, prices: List<ProductChoice>, stock:
         }
         var unknown = 0
         var cost = 0L
-        quantities(dishes,people).forEachIndexed { i, amount ->
-            val need = amount - stock[i]
+        val usable=stockForWeek(dishes,people,stock,until,cooked)
+        quantities(dishes.filterIndexed { i,_ -> i !in cooked },people).forEachIndexed { i, amount ->
+            val need = amount - usable[i]
             if (need > 0) {
                 if (prices[i].excluded) return
                 val value = prices[i].best(need).cost(need)

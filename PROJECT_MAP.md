@@ -91,3 +91,6 @@ planner/ShiftPay.kt, WagePanel.kt, ShiftCalendar, DayOverride.times, мигра�
 
 ## 27.12.2026 · Недельные планы · 1.0.0-beta.6
 SavedWeeks.kt и PlannerStateDao.weeks, MEALS.md. История по дате начала не меняет цены и остатки. В SERVICE_PATTERNS.md зафиксированы первоисточники и пределы сопоставления.
+
+## 27.12.2026 · Запасы и чек · 1.0.0-beta.7
+Pantry.kt и PantryScreen.kt ведут остатки и сроки в Покупках. MealEngine.kt и MealPrices.kt учитывают доступность по дням, MealPlanner.kt сохраняет порции и статус. ProductEditor.kt и HubModel.kt связывают чек с запасами. storage/PlannerState.kt, Entry.kt, LifeDatabase.kt и схема 12, backup/Portable.kt и Validate.kt сохраняют данные и проверяют перенос. Подробности в MEALS.md.

@@ -55,7 +55,14 @@ internal fun validateRow(table: String, data: Array<Any?>, files: Map<String, St
         }
         "entries" -> {
             if (data.size >= 9 && data[8] != null) id(8)
-            if (data.size == 14) {
+            if(data.size==17) {
+                flag(16)
+                if(data[14]!=null || data[15]!=null) {
+                    require(text(2)=="SHOPPING" && number(14) in 0L until dev.lifehub.foods.size.toLong() &&
+                        number(15) in 1..999999L)
+                } else require(number(16)==0L)
+            }
+            if (data.size >= 14) {
                 require(text(9).length <= 40 && text(10).length <= 40)
                 if (data[11] != null) require(number(11) in 1..999_999_999_999L)
                 if (data[12] != null) id(12)

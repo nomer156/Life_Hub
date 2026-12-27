@@ -95,22 +95,36 @@ class HubModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
+    internal val pantrySession=androidx.compose.runtime.mutableStateOf<PantrySession?>(null)
     internal val mealSession = androidx.compose.runtime.mutableStateOf<MealSession?>(null)
 
     internal fun forgetMenu(failed: (String) -> Unit) {
         commit(failed) { db ->
-            db.planning().removeMealHistory()
+            db.withTransaction {
+                db.planning().removeMealHistory()
+                db.planning().remove("pantry")
+            }
             mealSession.value = null
             say("Меню, цены и запасы удалены. Списки покупок сохранены.")
         }
     }
 
-    internal fun saveMenu(body: Map<String,String>, list: String, items: List<Entry>, failed: (String) -> Unit, done: () -> Unit) {
+    internal fun saveMenu(body: Map<String,String>, list: String, items: List<Entry>, cooking:Int?, failed: (String) -> Unit, done: () -> Unit) {
         commit(failed) { database ->
             val saved = database.withTransaction {
                 val dao = database.entries()
                 if (items.isNotEmpty() && dao.hasShoppingList(list)) return@withTransaction false
-                database.planning().save("menu", body)
+                val planning=database.planning()
+                check(planning.readPantry()==mealSession.value?.initialStock)
+                val nextStock=if(cooking==null) body else {
+                    val mealDay=java.time.LocalDate.parse(body.getValue("start")).plusDays(cooking/3L)
+                    val key="cooked/$mealDay/${cooking%3}"
+                    check(planning.read(key)==null)
+                    planning.save(key,mapOf("dish" to body.getValue("meal$cooking"), "people" to body.getValue("people")))
+                    consumeDish(body,cooking,maxOf(mealDay,java.time.LocalDate.now()))
+                }
+                planning.writePantry(nextStock)
+                planning.save("menu", body.filterKeys { !it.startsWith("stock") && !it.startsWith("expiry") })
                 database.planning().save("week/"+body.getValue("start"),body.filterKeys { it.startsWith("meal") })
                 items.forEach {
                     require(it.kind == "SHOPPING" && it.shoppingList == list && list.length <= 40)
@@ -148,14 +162,35 @@ class HubModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun checkout(items: List<Entry>, amount: Long, title: String, failed: (String) -> Unit, done: () -> Unit) {
+    internal fun saveStock(original:Map<String,String>,next:Map<String,String>,failed:(String)->Unit,done:()->Unit) {
+        commit(failed) { db ->
+            db.withTransaction {
+                val dao=db.planning()
+                check(dao.readPantry()==original)
+                dao.writePantry(next)
+            }
+            done()
+            say("Запасы обновлены")
+        }
+    }
+
+    fun checkout(items: List<Entry>, amount: Long, title: String, toStock:Boolean, failed: (String) -> Unit, done: () -> Unit) {
         if (items.isEmpty()) return
         commit(failed) { database ->
             val expense = dev.lifehub.areas.AreaFact(
                 assetId = null, preset = "EXPENSE", title = title.trim(),
                 onDay = java.time.LocalDate.now().toEpochDay(), amount = amount, category = "Покупки"
             )
-            database.withTransaction {
+            val posted=database.withTransaction {
+                if(toStock) {
+                    val dao=database.planning()
+                    val updated=try {
+                        addGroceries(dao.readPantry(),items,java.time.LocalDate.now())
+                    } catch(_:IllegalArgumentException) {
+                        return@withTransaction false
+                    }
+                    dao.writePantry(updated)
+                }
                 database.areas().save(expense)
                 val entries = database.entries()
                 for (item in items) {
@@ -165,8 +200,13 @@ class HubModel(private val app: Application) : AndroidViewModel(app) {
                             "SELECT 1 FROM area_facts WHERE id=? AND deleted=0", arrayOf<Any>(item.expenseId)
                         ).use { check(!it.moveToFirst()) }
                     }
-                    check(entries.update(item.copy(expenseId = expense.id)) == 1)
+                    check(entries.update(item.copy(expenseId = expense.id,stocked=item.stocked || toStock && item.canStock())) == 1)
                 }
+                true
+            }
+            if(!posted) {
+                failed("Проверьте сроки и количество в запасах или снимите пополнение. Чек не записан.")
+                return@commit
             }
             done()
             say("Чек добавлен в финансы · " + dev.lifehub.areas.rub(amount))

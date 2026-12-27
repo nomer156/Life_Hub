@@ -82,8 +82,9 @@ internal fun MealPrices(
                                 })
                                 Text("Нет в магазине")
                             }
+                            expiryNote(fields,i)
                             MealNumber("Есть дома, ${f.unit}",fields["stock$i"].orEmpty(),Modifier.fillMaxWidth(),6) {
-                                if (it.isEmpty()) fields.remove("stock$i") else fields["stock$i"]=it
+                                if (it.isEmpty() || it.toIntOrNull()==0) {fields.remove("stock$i");fields.remove("expiry$i")} else fields["stock$i"]=it
                             }
                             if (!choices[i].excluded && !choices[i].banned) OfferEditor(f,key,fields,catalog[i].orEmpty(),q)
                         }
@@ -91,6 +92,14 @@ internal fun MealPrices(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun expiryNote(fields:Map<String,String>,index:Int) {
+    fields["expiry$index"]?.let {
+        val date=java.time.LocalDate.parse(it)
+        Text(if(date<java.time.LocalDate.now()) "Срок прошёл. Измените в запасах." else "Срок до "+date.format(dayFormat))
     }
 }
 

@@ -28,6 +28,9 @@ data class Entry(
     val estimate: Long? = null,
     val buyerId: String? = null,
     val expenseId: String? = null,
+    val foodIndex: Int? = null,
+    val foodUnits: Int? = null,
+    @androidx.room.ColumnInfo(defaultValue = "0") val stocked: Boolean = false,
 )
 
 /** A draft is never a task and never triggers effects or notifications. */
