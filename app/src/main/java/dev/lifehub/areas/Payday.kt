@@ -55,7 +55,7 @@ internal data class PaydaySummary(
 }
 
 /** Include unpaid arrears and all instalments strictly before payday, anchored to the original day. */
-private fun MoneyPlan.obligation(until:LocalDate,paid:Set<Long>):Obligation? {
+internal fun MoneyPlan.obligation(until:LocalDate,paid:Set<Long>):Obligation? {
     val first=LocalDate.ofEpochDay(anchor)
     if(!active || budget || first>=until) return null
     val span=ChronoUnit.MONTHS.between(first.withDayOfMonth(1),until.withDayOfMonth(1))

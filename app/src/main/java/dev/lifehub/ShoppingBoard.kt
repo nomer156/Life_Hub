@@ -37,6 +37,8 @@ internal fun ShoppingBoard(
             MealButton(model, busy, choose)
             PantryButton(model,busy)
             AssistChip({ naming = true }, { Text("+ Список") })
+        }
+        if (lists.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             FilterChip(current == null, { choose(null) }, { Text("Все") })
             lists.forEach { name ->
                 FilterChip(current == name, { choose(name) }, { Text(name.listName()) })

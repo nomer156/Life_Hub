@@ -94,3 +94,6 @@ SavedWeeks.kt и PlannerStateDao.weeks, MEALS.md. История по дате �
 
 ## 27.12.2026 · Запасы и чек · 1.0.0-beta.7
 Pantry.kt и PantryScreen.kt ведут остатки и сроки в Покупках. MealEngine.kt и MealPrices.kt учитывают доступность по дням, MealPlanner.kt сохраняет порции и статус. ProductEditor.kt и HubModel.kt связывают чек с запасами. storage/PlannerState.kt, Entry.kt, LifeDatabase.kt и схема 12, backup/Portable.kt и Validate.kt сохраняют данные и проверяют перенос. Подробности в MEALS.md.
+
+## 28.12.2026 · Финансы и обновления · beta.8
+app/src/beta/ содержит BetaApp, UpdateJob, UpdateEngine, UpdatePanel, Installer и UpdateFeed. В main расположен интерфейс UpdateChannel. Подпись метаданных в tools/Write-PhoneFeed.ps1, проверка APK в tools/Stage-Phone.ps1. Сценарий в UPDATES.md. areas/Bills.kt и BillsPanel.kt, Finance.kt и AreaDao.kt ведут прогноз и оплату без изменения БД.

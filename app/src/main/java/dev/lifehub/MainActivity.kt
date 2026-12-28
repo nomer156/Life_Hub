@@ -329,6 +329,9 @@ private fun Routes(model: HubModel) {
                     }
                 }
             }
+            if (context is UpdateChannel && !history && query.isBlank()) item {
+                context.Notice { destination = "settings" }
+            }
             item {
                 OutlinedTextField(query, { query = it.take(150) }, Modifier.fillMaxWidth(), singleLine = true,
                     shape = RoundedCornerShape(20.dp), placeholder = { Text("Поиск по записям и файлам", maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },

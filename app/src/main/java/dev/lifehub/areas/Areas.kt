@@ -21,7 +21,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 internal val dayFormat = DateTimeFormatter.ofPattern("dd.MM.uuuu").withResolverStyle(ResolverStyle.STRICT)
-private val monthFormat = DateTimeFormatter.ofPattern("LLLL yyyy", Locale.forLanguageTag("ru"))
+internal val monthFormat = DateTimeFormatter.ofPattern("LLLL yyyy", Locale.forLanguageTag("ru"))
 
 internal fun Section.icon() = when (this) {
     Section.HOME -> R.drawable.ic_home
@@ -41,7 +41,7 @@ fun Areas(
     documents: @Composable (String) -> Unit = {},
     onBack: () -> Unit,
 ) {
-    val plans by remember(dao) { dao.plans() }.collectAsStateWithLifecycle(emptyList())
+    val plans by remember(dao) { dao.allPlans() }.collectAsStateWithLifecycle(emptyList())
     val assetRows by remember(dao) { dao.observeAssets() }.collectAsStateWithLifecycle(null)
     val factRows by remember(dao) { dao.observeFacts() }.collectAsStateWithLifecycle(null)
     val all = assetRows
@@ -183,10 +183,13 @@ fun Areas(
                 Text("Доходы  " + rub(income) + "\nРасходы  " + rub(expenses))
                 Text("Итого  " + rub(income - expenses), style = MaterialTheme.typography.titleLarge)
                 Text("Включены расходы по всем объектам", style = MaterialTheme.typography.bodySmall)
-                SpendingOverview(month, rows, facts)
                 FinancePanel(plans, facts, month, busy, error, { error = null },
                     { plan, done -> persist { dao.savePlan(plan); done() } },
-                    { plan, day, done -> persist { check(dao.pay(plan, day)); done() } })
+                    { plan, day, amount, updateRate, done -> persist {
+                        check(dao.pay(plan, day, amount, updateRate))
+                        done()
+                    } })
+                SpendingOverview(month, rows, facts)
             }
             if (asset?.archived != true) {
                 item { Text("Записать факт", style = MaterialTheme.typography.titleMedium) }

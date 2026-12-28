@@ -6,3 +6,4 @@
 gradlew text eol=lf
 gradlew.bat text eol=crlf
 *.traineddata binary
+updates/beta.v1 -text

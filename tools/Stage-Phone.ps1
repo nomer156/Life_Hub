@@ -34,9 +34,21 @@ function Get-PhoneVersion([string]$apk, [bool]$candidate) {
         throw 'Не удалось проверить пакет или версию.'
     }
     $code = [long]$Matches[1]
-    if ($candidate -and ($info -match 'application-debuggable|android\.permission\.(INTERNET|REQUEST_INSTALL_PACKAGES|MANAGE_EXTERNAL_STORAGE)' -or
-        $info[0] -notmatch "versionName='[0-9.]+-beta\.[0-9]+'")) {
-        throw 'Ожидается beta без отладки, сети и расширенных разрешений.'
+    if ($candidate) {
+        $allowed = @(
+            'android.permission.POST_NOTIFICATIONS', 'android.permission.RECEIVE_BOOT_COMPLETED',
+            'android.permission.INTERNET', 'android.permission.ACCESS_NETWORK_STATE',
+            'android.permission.REQUEST_INSTALL_PACKAGES', 'android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION',
+            'dev.lifehub.alpha.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'
+        )
+        $permissions = @($info | ForEach-Object {
+            if ($_ -match "^uses-permission[^:]*: name='([^']+)'") { $Matches[1] }
+        })
+        if ($info -match '^application-debuggable' -or
+            $info[0] -notmatch "versionName='[0-9.]+-beta\.[0-9]+'" -or
+            (Compare-Object -ReferenceObject $allowed -DifferenceObject $permissions -CaseSensitive)) {
+            throw 'Проверьте режим beta, отсутствие отладки и точный список разрешений прямого канала.'
+        }
     }
     return $code
 }

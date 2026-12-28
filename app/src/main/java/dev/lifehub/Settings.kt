@@ -70,6 +70,7 @@ fun Settings(db: LifeDatabase, back: () -> Unit, onRestored: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         TextButton(back) { Text("‹  Сегодня") }
         Text("Настройки", style = MaterialTheme.typography.headlineLarge)
+        (context.applicationContext as? UpdateChannel)?.SettingsPanel()
         val theme = LocalAppearance.current
         Text("Оформление", style = MaterialTheme.typography.titleMedium)
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {

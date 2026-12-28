@@ -61,7 +61,10 @@ abstract class AreaDao {
     @Query("SELECT * FROM money_plans WHERE active = 1 ORDER BY title")
     abstract fun plans(): Flow<List<MoneyPlan>>
 
-    @Query("SELECT * FROM money_plans WHERE id=:id AND active=1")
+    @Query("SELECT * FROM money_plans ORDER BY title, id")
+    abstract fun allPlans(): Flow<List<MoneyPlan>>
+
+    @Query("SELECT * FROM money_plans WHERE id=:id")
     protected abstract suspend fun plan(id: String): MoneyPlan?
 
     @Query("SELECT * FROM area_facts WHERE planId=:id AND deleted=0")
@@ -81,13 +84,17 @@ abstract class AreaDao {
     }
 
     @Transaction
-    open suspend fun pay(expected: MoneyPlan, due: Long): Boolean {
-        require(expected == plan(expected.id) && !expected.budget)
+    open suspend fun pay(
+        expected: MoneyPlan, due: Long, actual: Long = expected.amount, updateRate: Boolean = false,
+    ): Boolean {
+        require(expected.active && expected == plan(expected.id) && !expected.budget)
+        require(actual in 1..999_999_999_999L)
         if (expected.due(payments(expected.id)).toEpochDay() != due) return false
         val fact = AreaFact(assetId = null, preset = Tool.EXPENSE.name, title = expected.title,
-            onDay = java.time.LocalDate.now().toEpochDay(), amount = expected.amount,
+            onDay = java.time.LocalDate.now().toEpochDay(), amount = actual,
             planId = expected.id, occurrence = due, category = expected.category)
         insertFact(fact)
+        if (updateRate && actual != expected.amount) upsertPlan(expected.copy(amount = actual))
         return true
     }
 
