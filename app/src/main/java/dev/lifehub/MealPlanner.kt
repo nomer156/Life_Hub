@@ -101,8 +101,10 @@ private fun PlanWindow(session:MealSession, dao:dev.lifehub.storage.PlannerState
     fun prefix(index:Int) = "${zones.indexOf(city)}.$index."
     val prices = catalogs.mapIndexed { index,catalog -> choices(catalog,prefix(index),fields) }
     val selected = prices[shopIndex]
-    val meals = (0..20).mapNotNull { allDishes[cooked[it]?.get("dish") ?: fields["meal$it"]] }
-    val hasMenu = meals.size==21
+    val fixed = cooked.mapValues { allDishes.getValue(it.value.getValue("dish")) }
+    val meals = (0..20).mapNotNull { fixed[it] ?: allDishes[fields["meal$it"]] }
+        .takeIf { it.size == 21 }.orEmpty()
+    val hasMenu = meals.isNotEmpty()
     val done=cooked.keys
     val stock=stockForWeek(meals,people,rawStock,until,done)
     val pending=meals.filterIndexed { i,_ -> i !in done }
@@ -112,7 +114,7 @@ private fun PlanWindow(session:MealSession, dao:dev.lifehub.storage.PlannerState
     val excluded = result.unavailable || pending.any { d -> d.parts.keys.any { selected[it].banned } }
     fun go(n:Int,item:Int?=null) { error=""; page=n; focus=item }
     fun generate() {
-        val next = menu(people,budget,selected,rawStock,seed++,meals,fields["batch"]?.toInt() ?: 1,done,until)
+        val next = menu(people,budget,selected,rawStock,seed++,meals,fields["batch"]?.toInt() ?: 1,fixed,until)
         if (next.isEmpty()) {
             error="Недостаточно блюд. Разрешите часть продуктов на вкладке «Цены»."
         } else {
@@ -122,12 +124,7 @@ private fun PlanWindow(session:MealSession, dao:dev.lifehub.storage.PlannerState
     }
     fun snapshot()=fields.toMap()+cooked.mapKeys { "meal${it.key}" }.mapValues { it.value.getValue("dish") }
     fun persist(buy:Boolean) {
-        val entries = if (!buy) emptyList() else result.buying.map { line ->
-            val f = foods[line.index]
-            val name = if (line.offer.url.isBlank()) f.name else if(line.offer.title.startsWith(f.name,true)) line.offer.title else f.name+" · "+line.offer.title
-            Entry(title=name,kind="SHOPPING",shoppingList=list,quantity=line.quantity,estimate=line.cost,
-                foodIndex=line.index,foodUnits=line.need+line.surplus)
-        }
+        val entries = if (!buy) emptyList() else result.shoppingEntries(list)
         save(snapshot(),list,entries,null) { error=it }
     }
     Dialog(::exit,DialogProperties(usePlatformDefaultWidth=false)) {
@@ -197,7 +194,7 @@ private fun PlanWindow(session:MealSession, dao:dev.lifehub.storage.PlannerState
                             Text("На каждый день — завтрак, обед и ужин. Вода и соль не включены. В ценах можно указать остатки и исключить продукты. Сохраняется одна версия на каждую дату начала. Уже созданные списки остаются.")
                         }
                         1 -> MealPrices(catalogs[shopIndex],prefix(shopIndex),fields,selected,amounts,focus,Modifier.weight(1f))
-                        2 -> MealDays(meals,people,start,selected,stock,amounts,cooked,{ cooking=it },Modifier.weight(1f)) { i,dish ->
+                        2 -> MealDays(meals,people,start,selected,stock,rawStock,until,result,amounts,cooked,{ cooking=it },Modifier.weight(1f)) { i,dish ->
                             fields["meal$i"]=dish.name
                         }
                         3 -> MealCart(bills,shopIndex,Modifier.weight(1f),{ fields["shop"]=chains[it];error="" }) { go(1,it) }
@@ -259,7 +256,9 @@ private fun PlanWindow(session:MealSession, dao:dev.lifehub.storage.PlannerState
 }
 
 @Composable
-private fun MealDays(meals:List<Dish>,people:Int,start:LocalDate,prices:List<ProductChoice>,stock:List<Int>,amounts:IntArray,cooked:Map<Int,Map<String,String>>,cook:(Int)->Unit,modifier:Modifier,
+private fun MealDays(meals:List<Dish>,people:Int,start:LocalDate,prices:List<ProductChoice>,stock:List<Int>,
+                     rawStock:List<Int>,until:List<Int>,current:MealBill,amounts:IntArray,
+                     cooked:Map<Int,Map<String,String>>,cook:(Int)->Unit,modifier:Modifier,
                      replace:(Int,Dish)->Unit) {
     var swap by remember { mutableStateOf<Int?>(null) }
     LazyColumn(modifier,verticalArrangement=Arrangement.spacedBy(10.dp)) {
@@ -276,7 +275,7 @@ private fun MealDays(meals:List<Dish>,people:Int,start:LocalDate,prices:List<Pro
                         val already=index in cooked
                         val portions=cooked[index]?.get("people")?.toInt() ?: people
                         val excluded= !already && meal.parts.keys.any { prices[it].banned || prices[it].excluded && amounts[it] > stock[it] }
-                        Text((if(already)"Готово ✓  " else "")+listOf("Завтрак","Обед","Ужин")[j]+" · "+meal.name,
+                        Text((if(already)"Готово ✓  " else "")+mealLabels[j]+" · "+meal.name,
                             Modifier.fillMaxWidth().clickable { details= !details }.padding(vertical=11.dp),
                             color=if(excluded) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
                         if(details) Text(meal.parts.entries.joinToString(", ") { (i,n) ->
@@ -294,12 +293,23 @@ private fun MealDays(meals:List<Dish>,people:Int,start:LocalDate,prices:List<Pro
         }
     }
     swap?.let { i ->
-        val variants=mealChoices(i).filter { d -> meals[i]!=d && d.parts.none { (id,n) -> prices[id].banned || prices[id].excluded && amounts[id]+people*(n-(meals[i].parts[id] ?: 0)) > stock[id] } }
+        val variants = remember(i, meals, prices, people, rawStock, until, cooked) {
+            alternatives(i, meals, prices, people, rawStock, until, cooked.keys)
+        }
         AlertDialog({swap=null},title={Text("Вместо «${meals[i].name}»")},text={
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                if(variants.isEmpty()) Text("Нет других блюд с доступными продуктами")
-                variants.forEach { variant ->
-                    TextButton({ replace(i,variant);swap=null }) {Text(variant.name)}
+            LazyColumn(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                item {
+                    Text("Сумма за всю неделю с учётом запасов и упаковок.", style=MaterialTheme.typography.bodySmall)
+                    if(variants.isEmpty()) Text("Нет других блюд с доступными продуктами")
+                }
+                items(variants, key={it.first.name}) { (dish, after) ->
+                    OutlinedCard(onClick={ replace(i,dish);swap=null }, modifier=Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(12.dp)) {
+                            Text(dish.name,style=MaterialTheme.typography.titleSmall)
+                            Text(after.comparison(current), style=MaterialTheme.typography.bodyMedium,
+                                color=MaterialTheme.colorScheme.primary)
+                        }
+                    }
                 }
             }
         },confirmButton={TextButton({swap=null}) {Text("Отмена")}})

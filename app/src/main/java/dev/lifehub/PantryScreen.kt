@@ -13,10 +13,12 @@ import androidx.compose.ui.window.DialogProperties
 import dev.lifehub.areas.dayFormat
 import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 
 internal class PantrySession {
     var original by mutableStateOf<Map<String,String>?>(null)
     val fields=mutableStateMapOf<String,String>()
+    var ideas by mutableStateOf(false)
     var editing by mutableStateOf<Int?>(null)
     var quantity by mutableStateOf("")
     var date by mutableStateOf("")
@@ -33,7 +35,7 @@ internal class PantrySession {
 }
 
 @Composable
-internal fun PantryButton(model:HubModel,busy:Boolean) {
+internal fun PantryButton(model:HubModel,busy:Boolean,choose:(String?)->Unit) {
     var session by model.pantrySession
     AssistChip({session=PantrySession()}, {Text("Запасы")})
     val s=session ?: return
@@ -46,7 +48,18 @@ internal fun PantryButton(model:HubModel,busy:Boolean) {
         catch(_:Exception) {session=null;model.say("Не удалось открыть запасы")}
     }
     val original=s.original ?: return
-    val today=LocalDate.now()
+    val today by produceState(LocalDate.now()) { while(true) { delay(30000); value=LocalDate.now() } }
+    val expiring = foods.indices.count { i ->
+        val expiry = s.fields["expiry$i"]?.let(LocalDate::parse)
+        expiry != null && expiry >= today && expiry <= today.plusDays(3)
+    }
+    if (s.ideas) {
+        RecipeWindow(model, s, today, busy, { s.ideas=false }) { list ->
+            session = null
+            if (list != null) choose(list)
+        }
+        return
+    }
     var confirm by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     fun exit() { if(!busy) { if(s.fields.toMap()==original) session=null else confirm=true } }
@@ -62,8 +75,10 @@ internal fun PantryButton(model:HubModel,busy:Boolean) {
                     Text("Запасы дома",style=MaterialTheme.typography.headlineSmall)
                     TextButton(::exit,enabled= !busy){ Text("Закрыть") }
                 }
-                Text("Продукты для меню. Один остаток и ближайший срок для каждого. Прошедшие сроки не учитываем при подборе.",
-                    style=MaterialTheme.typography.bodyMedium)
+                FilledTonalButton({ s.ideas = true }, Modifier.fillMaxWidth(), enabled = !busy) {
+                    Text("Что приготовить")
+                }
+                Text(if (expiring > 0) "Срок истекает в ближайшие 3 дня · $expiring" else "Один остаток и ближайший срок для каждого продукта.", style=MaterialTheme.typography.bodySmall)
                 OutlinedTextField(search,{search=it.take(60)},Modifier.fillMaxWidth(),singleLine=true,label={Text("Найти продукт")})
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                     FilterChip(only,{only=true},{Text("Есть дома")})

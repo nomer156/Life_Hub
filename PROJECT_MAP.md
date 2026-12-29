@@ -97,3 +97,9 @@ Pantry.kt и PantryScreen.kt ведут остатки и сроки в Поку
 
 ## 28.12.2026 · Финансы и обновления · beta.8
 app/src/beta/ содержит BetaApp, UpdateJob, UpdateEngine, UpdatePanel, Installer и UpdateFeed. В main расположен интерфейс UpdateChannel. Подпись метаданных в tools/Write-PhoneFeed.ps1, проверка APK в tools/Stage-Phone.ps1. Сценарий в UPDATES.md. areas/Bills.kt и BillsPanel.kt, Finance.kt и AreaDao.kt ведут прогноз и оплату без изменения БД.
+
+## 28.12.2026 · Проверка канала GitHub · beta.8
+updates/beta.v1 — подписанный служебный файл GitHub. Закрепляет выпуск за отдельным коммитом APK. Хеши и проверка описаны в BETA_REPORT.md, протокол в UPDATES.md.
+
+## 29.12.2026 · Рецепты из запасов · beta.9
+PantryRecipes.kt содержит подбор, проверку количества, создание позиций и сравнение замен. RecipeWindow.kt отвечает за выбор, списание и открытие уже существующих покупок. PantryScreen.kt и ShoppingBoard.kt дают вход. HubModel.kt записывает один факт готовки или список за транзакцию. MealEngine.kt и MealPlanner.kt сохраняют фактические приёмы при генерации даже без предыдущего плана. См. MEALS.md.

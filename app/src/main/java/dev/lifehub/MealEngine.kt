@@ -72,7 +72,15 @@ private enum class Product(val food: Food) {
             dish("Творожная запеканка", "Смешайте всё, дайте хлопьям набухнуть. Запекайте при 180 °C до плотной середины.",
                 CURD to 150, OATS to 35, EGG to 1),
             dish("Овсяные оладьи", "Измельчите хлопья, смешайте с яйцом и тёртым яблоком. Обжарьте тонкие оладьи с двух сторон до готовности.",
-                OATS to 60, APPLE to 120, EGG to 1, OIL to 8)
+                OATS to 60, APPLE to 120, EGG to 1, OIL to 8),
+            dish("Рисовая каша с бананом", "Промойте рис, отварите на воде почти до мягкости. Влейте молоко, потомите до загустения. Разомните банан в готовой каше.",
+                RICE to 65, MILK to 180, BANANA to 110),
+            dish("Тёплые бутерброды с яблоком", "Смешайте творог со сметаной. Нанесите на хлеб, разложите тонкие ломтики яблока и подрумяньте под грилем.",
+                BREAD to 85, APPLE to 100, CURD to 95, CREAM to 15),
+            dish("Овсянка с бананом и йогуртом", "Сварите хлопья на воде. Дайте каше немного остыть, вмешайте натуральный йогурт. Добавьте кружки банана.",
+                OATS to 65, BANANA to 90, YOGURT to 90),
+            dish("Сырные гренки", "Взбейте яйцо с молоком. Обмакните хлеб, подрумяньте на сливочном масле с обеих сторон до полной готовности яйца. Добавьте сыр и накройте крышкой на минуту.",
+                BREAD to 100, EGG to 1, MILK to 45, BUTTER to 10, CHEESE to 25)
         )
 
         val mains = listOf(
@@ -127,7 +135,23 @@ private enum class Product(val food: Food) {
             dish("Овощное рагу", "Нарежьте овощи, добавьте масло и немного воды. Тушите под крышкой до мягкости.",
                 POTATO to 250, CABBAGE to 160, TOMATO to 90, CARROT to 60, OIL to 15),
             dish("Лапша в курином бульоне", "Сварите курицу до готовности. Разберите филе, добавьте в бульон с морковью и макаронами, доварите.",
-                PASTA to 75, CHICKEN to 130, CARROT to 60)
+                PASTA to 75, CHICKEN to 130, CARROT to 60),
+            dish("Макароны с сыром", "Отварите макароны. Оставьте ложку отвара и слейте воду. Добавьте сливочное масло и мелко натёртый сыр, перемешайте с отваром до однородности.",
+                PASTA to 100, CHEESE to 45, BUTTER to 10),
+            dish("Картофель с творожным соусом", "Запеките картофель в кожуре до мягкости. Перемешайте творог и сметану. Разрежьте горячий картофель, разрыхлите середину вилкой и выложите сверху соус.",
+                POTATO to 270, CURD to 100, CREAM to 35),
+            dish("Густой суп с фасолью и кукурузой", "Проварите красную чечевицу до мягкости. Разомните половину зёрен, добавьте фасоль и кукурузу с заливкой, прогрейте.",
+                LENTIL to 65, BEANS to 150, CORN to 100),
+            dish("Рис с чечевицей и кукурузой", "Отварите рис. Отдельно разварите чечевицу с небольшим количеством воды. Смешайте обе крупы с кукурузой и прогрейте.",
+                RICE to 70, LENTIL to 65, CORN to 95),
+            dish("Макароны с фасолевым соусом", "Отварите макароны. Разомните фасоль вместе с частью заливки, прогрейте с ложкой отвара. Снимите с огня и смешайте с макаронами и сметаной.",
+                PASTA to 95, BEANS to 170, CREAM to 30),
+            dish("Тосты с фасолью и томатами", "Прогрейте фасоль с протёртыми томатами, разомните вилкой. Подсушите хлеб. Выложите начинку на тосты и посыпьте сыром.",
+                BREAD to 100, BEANS to 150, TOMATO to 65, CHEESE to 30),
+            dish("Гречка с яйцом и овощами", "Сварите гречку. Потушите морковь с луком на масле. Добавьте гречку, залейте взбитым яйцом и прогрейте, помешивая, до полной готовности яйца.",
+                BUCK to 90, EGG to 2, CARROT to 60, ONION to 35, BUTTER to 12),
+            dish("Запечённый кабачок с сыром", "Нарежьте кабачок тонкими кружками. Полейте сметаной, посыпьте сыром и запеките до мягкости. Отдельно сварите гречку для гарнира.",
+                SQUASH to 200, CREAM to 35, CHEESE to 45, BUCK to 70)
         )
     }
 }
@@ -188,14 +212,15 @@ internal fun bill(meals: List<Dish>, people: Int, prices: List<ProductChoice>, s
 private data class Week(val dishes: List<Dish>, val unknown: Int, val cost: Long, val variety: Int)
 
 // Compare complete baskets first. Price the whole week together so an opened pack is reused.
-internal fun menu(people: Int, budget: Long, prices: List<ProductChoice>, stock: List<Int>, seed: Int, previous: List<Dish> = emptyList(), batch:Int=1, cooked:Set<Int> = emptySet(), until:List<Int> = List(foods.size){7}): List<Dish> {
+internal fun menu(people: Int, budget: Long, prices: List<ProductChoice>, stock: List<Int>, seed: Int, previous: List<Dish> = emptyList(), batch:Int=1, fixed:Map<Int,Dish> = emptyMap(), until:List<Int> = List(foods.size){7}): List<Dish> {
+    val cooked = fixed.keys
     val random = Random(seed)
     val options = mutableListOf<Week>()
     fun candidate(morning: List<Dish>, main: List<Dish>, b: Int, m: Int) {
         val nb = minOf(b,morning.size)
         val nm = minOf(m,main.size)
         val dishes = List(21) { i ->
-            if (i in cooked) return@List previous[i]
+            fixed[i]?.let { return@List it }
             val day=i/3
             val lunch=day/batch
             val lunchCount=(7+batch-1)/batch

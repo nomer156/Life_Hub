@@ -162,6 +162,41 @@ class HubModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
+    internal fun finishRecipe(
+        original: Map<String, String>, edited: Map<String, String>, request: PantryAction,
+        failed: (String) -> Unit, done: (String?) -> Unit,
+    ) {
+        commit(failed) { db ->
+            val warning = db.withTransaction {
+                val plans = db.planning()
+                val entries = db.entries()
+                request.checkValues()
+                check(plans.readPantry() == original)
+                val dish = request.idea.dish
+                val menu = plans.read("menu")?.values().orEmpty()
+                require(dish.parts.keys.none { menu["ban$it"] == "1" })
+                val slot = request.slot
+                if (slot == null) {
+                    if (entries.hasShoppingList(request.list)) return@withTransaction "Список для этого блюда уже есть в покупках."
+                    plans.writePantry(edited)
+                    request.idea.bill.shoppingEntries(request.list).forEach { entries.insert(it) }
+                } else {
+                    val key = "cooked/${request.date}/$slot"
+                    if (plans.read(key) != null) return@withTransaction "Этот приём пищи уже отмечен. Выберите другой."
+                    val fields = edited + mapOf("people" to request.portions.toString(), "meal$slot" to dish.name)
+                    val remaining = consumeDish(fields, slot, request.date)
+                    plans.save(key, mapOf("dish" to dish.name, "people" to request.portions.toString()))
+                    plans.writePantry(remaining)
+                }
+                null
+            }
+            if (warning != null) failed(warning) else {
+                done(if (request.slot == null) request.list else null)
+                say(if (request.slot == null) "Список для блюда добавлен" else "Приготовлено · запасы обновлены")
+            }
+        }
+    }
+
     internal fun saveStock(original:Map<String,String>,next:Map<String,String>,failed:(String)->Unit,done:()->Unit) {
         commit(failed) { db ->
             db.withTransaction {

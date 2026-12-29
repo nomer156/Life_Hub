@@ -35,7 +35,7 @@ internal fun ShoppingBoard(
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             MealButton(model, busy, choose)
-            PantryButton(model,busy)
+            PantryButton(model,busy,choose)
             AssistChip({ naming = true }, { Text("+ Список") })
         }
         if (lists.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
